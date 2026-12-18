@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Dian Console · Auditoría de solo lectura</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Saltar al contenido</a>
+
+  <section id="login-view" class="login-view" aria-labelledby="login-title">
+    <div class="login-card">
+      <div class="login-brand" aria-hidden="true">D</div>
+      <p class="eyebrow">Dian-Service · Consola opcional</p>
+      <h1 id="login-title">Auditoría local de solo lectura</h1>
+      <p class="login-copy">
+        Consulte documentos, trabajos, webhooks y certificados sin modificar el sistema.
+        El token se muestra en la terminal al iniciar <code>dian-console</code>.
+      </p>
+      <form id="login-form" class="login-form">
+        <label for="token-input">Token de acceso</label>
+        <input id="token-input" name="token" type="password" autocomplete="current-password"
+               spellcheck="false" placeholder="Pegue el token de la terminal" required>
+        <button type="submit" class="button button-primary button-wide">Abrir consola</button>
+        <p id="login-error" class="form-error" role="alert" hidden></p>
+      </form>
+      <div class="login-foot">
+        <span class="pulse" aria-hidden="true"></span>
+        <span>Solo lectura · sin migraciones · sin escrituras a PostgreSQL</span>
+      </div>
+    </div>
+  </section>
+
+  <div id="app-view" class="app-shell" hidden>
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">D</span>
+        <div>
+          <strong>Dian Console</strong>
+          <small>Auditoría operativa</small>
+        </div>
+      </div>
+      <nav class="nav" aria-label="Secciones de auditoría">
+        <button class="nav-item" data-view="overview">
+          <span class="nav-icon" aria-hidden="true">◫</span><span>Resumen</span>
+        </button>
+        <button class="nav-item" data-view="documents">
+          <span class="nav-icon" aria-hidden="true">▤</span><span>Documentos</span>
+        </button>
+        <button class="nav-item" data-view="incidents">
+          <span class="nav-icon" aria-hidden="true">△</span><span>Incidencias</span>
+          <span id="incidents-badge" class="nav-count" hidden></span>
+        </button>
+        <button class="nav-item" data-view="tenants">
+          <span class="nav-icon" aria-hidden="true">◇</span><span>Empresas</span>
+        </button>
+        <button class="nav-item" data-view="webhooks">
+          <span class="nav-icon" aria-hidden="true">↗</span><span>Webhooks</span>
+        </button>
+        <button class="nav-item" data-view="audit">
+          <span class="nav-icon" aria-hidden="true">⌑</span><span>Auditoría</span>
+        </button>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="readonly-mark">
+          <span class="lock-dot" aria-hidden="true"></span>
+          <div><strong>Solo lectura</strong><small>Sin acciones de escritura</small></div>
+        </div>
+        <small id="console-version" class="version">Dian-Service</small>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="page-heading">
+          <h1 id="page-title">Resumen</h1>
+          <p id="page-subtitle">Estado operativo del despliegue</p>
+        </div>
+        <div class="topbar-actions">
+          <div id="live-indicator" class="live-indicator" title="Estado de la actualización automática">
+            <span class="pulse" aria-hidden="true"></span>
+            <span id="live-text">Conectando…</span>
+          </div>
+          <button id="refresh-button" class="button button-quiet" type="button">Actualizar</button>
+          <button id="logout-button" class="button button-quiet" type="button">Salir</button>
+        </div>
+      </header>
+      <main id="main" class="content" tabindex="-1" aria-live="polite">
+        <section class="loading-panel">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>Cargando auditoría…</span>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div id="drawer-overlay" class="drawer-overlay" hidden></div>
+  <aside id="drawer" class="drawer" aria-label="Detalle del documento" aria-hidden="true" hidden>
+    <div class="drawer-head">
+      <div>
+        <p class="eyebrow">Detalle de auditoría</p>
+        <h2 id="drawer-title">Documento</h2>
+      </div>
+      <button id="drawer-close" class="icon-button" type="button" aria-label="Cerrar detalle">✕</button>
+    </div>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="/assets/app.js" defer></script>
+</body>
+</html>

@@ -27,6 +27,7 @@ worker ─────┘        │        └─► dian-soap-client (puerto D
 *   **`api-server`**: servidor REST (Axum) con autenticación por tenant.
 *   **`worker`**: proceso que reclama y procesa los trabajos de la cola.
 *   **`observability`**: logs JSON, métricas Prometheus y sondas `/livez`/`/readyz` comunes a ambos binarios.
+*   **`console`** (`dian-console`): consola web **opcional y de solo lectura** para auditar un despliegue que usa `api-server`, `worker` y PostgreSQL. No es una dependencia de los crates que se consumen como librería; ver [docs/CONSOLE.md](docs/CONSOLE.md).
 
 ---
 
@@ -54,6 +55,8 @@ for f in $(ls migrations/*.sql | sort); do psql "$DATABASE_URL" -v ON_ERROR_STOP
 *   `20261024000000_dead_jobs_index.sql` indexa la cola de errores (trabajos `dead`) para las métricas y la administración.
 *   `20261025000000_webhook_deliveries.sql` crea la cola de entregas de webhooks (`webhook_deliveries`) y restringe los tipos de evento suscribibles.
 *   `20261026000000_api_keys_and_admin.sql` crea `api_keys` (solo el SHA-256 de cada clave) y migra las claves heredadas de `tenants.api_keys` (una clave compartida por varios tenants **no se migra**: esos tenants necesitan una clave nueva) y borra los secretos en claro; deja un único certificado activo por tenant (el de vencimiento más lejano) y crea la bitácora `admin_audit_log`.
+*   `20261217000000_unverified_inbound_status.sql` añade el estado `received_unverified`: un AttachedDocument aceptado solo para registro, cuya firma no fue verificada, ya no se confunde con `dian_accepted`.
+*   `20261218000000_console_read_indexes.sql` añade índices para ordenar documentos, actividad, trabajos, entregas y auditoría en la consola opcional de solo lectura.
 
 ### Paso 2 (producción): llave de firma del tenant en Vault Transit
 La política del token debe permitir `read` en `<kv>/data/<ruta del tenant>` y `update` en `<transit>/sign/<llave del tenant>`; nada más. Para cada tenant:
@@ -71,7 +74,7 @@ DATABASE_URL=postgres://tu_usuario:tu_contraseña@127.0.0.1:5432/dian
 
 # --- Firma (XAdES de documentos y WS-Security del SOAP): elige UNA opción (obligatorio) ---
 # El mismo certificado del tenant firma sus documentos y la cabecera WS-Security de cada
-# llamada a la DIAN (BinarySecurityToken + firma del Timestamp y wsa:To).
+# llamada a la DIAN (BinarySecurityToken + firma del Timestamp, wsa:To y soap:Body).
 # a) Producción: certificado por tenant en HashiCorp Vault. Cada tenant necesita una fila activa
 #    y vigente en `certificates`; su `vault_reference_path` es la ruta de un secreto KV v2.
 #    - VAULT_SIGNING_MODE=transit (por defecto): la llave RSA vive en Vault Transit (no
@@ -122,7 +125,7 @@ Si la firma de un documento falla (por ejemplo, el tenant no tiene un certificad
 
 ### Paso 4: Compilar y Ejecutar
 
-El proyecto se divide en dos binarios independientes:
+El proyecto se divide en dos binarios independientes de operación y un tercero opcional de auditoría:
 
 1.  **Ejecutar la API REST (api-server)**:
     ```bash
@@ -132,6 +135,17 @@ El proyecto se divide en dos binarios independientes:
     ```bash
     cargo run --bin worker
     ```
+
+### Paso 5 (opcional): abrir la consola de auditoría local
+
+Si quiere revisar el estado desde un navegador sin instalar Grafana ni otra plataforma:
+
+```bash
+DATABASE_URL=postgres://usuario:contraseña@127.0.0.1:5432/dian \
+  cargo run --bin dian-console -- --open
+```
+
+El comando imprime una URL local y un **token efímero** que debe pegarse en la pantalla de acceso. La consola solo lee PostgreSQL y nunca aplica migraciones ni modifica datos. Para usar un rol de base de datos de solo lectura, ejecutarla fuera de `127.0.0.1` o conocer sus límites, consulte [docs/CONSOLE.md](docs/CONSOLE.md).
 
 ---
 

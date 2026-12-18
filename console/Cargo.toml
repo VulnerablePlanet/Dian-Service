@@ -1,0 +1,32 @@
+[package]
+name = "dian-console"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Consola web local, opcional y de solo lectura para auditar despliegues de Dian-Service."
+
+[[bin]]
+name = "dian-console"
+path = "src/main.rs"
+
+[dependencies]
+axum = { workspace = true }
+chrono = { workspace = true }
+core-domain = { path = "../core-domain" }
+observability = { path = "../observability" }
+rand = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sqlx = { workspace = true }
+tokio = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+infra-postgres = { path = "../infra-postgres" }
+tower = { workspace = true }
+http-body-util = { workspace = true }
+
+[lints]
+workspace = true

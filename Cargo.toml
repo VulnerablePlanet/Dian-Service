@@ -9,6 +9,7 @@ members = [
     "dian-soap-client",
     "worker",
     "api-server",
+    "console",
     "observability",
 ]
 
