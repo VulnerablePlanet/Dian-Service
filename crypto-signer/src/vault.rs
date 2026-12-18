@@ -42,7 +42,9 @@ fn valid_path(path: &str) -> bool {
             !segment.is_empty()
                 && segment != "."
                 && segment != ".."
-                && segment.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                && segment
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
         })
 }
 
@@ -70,7 +72,11 @@ impl VaultClient {
     }
 
     /// Mounts de los motores KV v2 y Transit (por defecto `secret` y `transit`).
-    pub fn with_mounts(mut self, kv_mount: impl Into<String>, transit_mount: impl Into<String>) -> Result<Self, CryptoError> {
+    pub fn with_mounts(
+        mut self,
+        kv_mount: impl Into<String>,
+        transit_mount: impl Into<String>,
+    ) -> Result<Self, CryptoError> {
         let (kv_mount, transit_mount) = (kv_mount.into(), transit_mount.into());
         if !valid_path(&kv_mount) || !valid_path(&transit_mount) {
             return Err(CryptoError::Vault("Invalid Vault mount path".to_string()));
@@ -86,14 +92,26 @@ impl VaultClient {
             return Ok(response);
         }
         // El cuerpo de error de Vault no contiene secretos, pero se limita su tamaño.
-        let body: String = response.text().await.unwrap_or_default().chars().take(300).collect();
-        Err(CryptoError::Vault(format!("Vault returned status {}: {}", status, body)))
+        let body: String = response
+            .text()
+            .await
+            .unwrap_or_default()
+            .chars()
+            .take(300)
+            .collect();
+        Err(CryptoError::Vault(format!(
+            "Vault returned status {}: {}",
+            status, body
+        )))
     }
 
     /// Lee un secreto de KV v2. `path` no incluye `data/`: el cliente lo añade.
     pub async fn read_secret(&self, path: &str) -> Result<serde_json::Value, CryptoError> {
         if !valid_path(path) {
-            return Err(CryptoError::Vault(format!("Invalid Vault secret path '{}'", path)));
+            return Err(CryptoError::Vault(format!(
+                "Invalid Vault secret path '{}'",
+                path
+            )));
         }
         let url = format!("{}/v1/{}/data/{}", self.address, self.kv_mount, path);
         let response = self
@@ -112,11 +130,21 @@ impl VaultClient {
 
     /// Firma `data` con la llave RSA `key_name` de Transit (PKCS#1 v1.5, SHA-256 calculado
     /// por Vault). Devuelve la firma en bruto.
-    pub async fn transit_sign_pkcs1_sha256(&self, key_name: &str, data: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    pub async fn transit_sign_pkcs1_sha256(
+        &self,
+        key_name: &str,
+        data: &[u8],
+    ) -> Result<Vec<u8>, CryptoError> {
         if !valid_path(key_name) || key_name.contains('/') {
-            return Err(CryptoError::Vault(format!("Invalid Transit key name '{}'", key_name)));
+            return Err(CryptoError::Vault(format!(
+                "Invalid Transit key name '{}'",
+                key_name
+            )));
         }
-        let url = format!("{}/v1/{}/sign/{}", self.address, self.transit_mount, key_name);
+        let url = format!(
+            "{}/v1/{}/sign/{}",
+            self.address, self.transit_mount, key_name
+        );
         let response = self
             .client
             .post(&url)
@@ -140,11 +168,14 @@ impl VaultClient {
             .signature
             .strip_prefix("vault:v")
             .and_then(|rest| rest.split_once(':'))
-            .filter(|(version, _)| !version.is_empty() && version.chars().all(|c| c.is_ascii_digit()))
+            .filter(|(version, _)| {
+                !version.is_empty() && version.chars().all(|c| c.is_ascii_digit())
+            })
             .map(|(_, signature)| signature)
             .ok_or_else(|| CryptoError::Vault("Unexpected Transit signature format".to_string()))?;
-        B64.decode(encoded)
-            .map_err(|e| CryptoError::Vault(format!("Transit signature is not valid Base64: {}", e)))
+        B64.decode(encoded).map_err(|e| {
+            CryptoError::Vault(format!("Transit signature is not valid Base64: {}", e))
+        })
     }
 }
 
@@ -156,7 +187,15 @@ mod tests {
     fn rejects_paths_that_escape_their_mount() {
         assert!(valid_path("tenants/acme/cert"));
         assert!(valid_path("acme-signing_v2"));
-        for bad in ["", "../sys/policy", "tenants//cert", "a/./b", "a?b", "a b", "a/../../b"] {
+        for bad in [
+            "",
+            "../sys/policy",
+            "tenants//cert",
+            "a/./b",
+            "a?b",
+            "a b",
+            "a/../../b",
+        ] {
             assert!(!valid_path(bad), "{}", bad);
         }
     }

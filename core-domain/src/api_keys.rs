@@ -12,7 +12,10 @@ pub const VISIBLE_PREFIX_LEN: usize = 12;
 
 /// SHA-256 (hex en minúsculas) de la clave presentada por el cliente.
 pub fn hash(api_key: &str) -> String {
-    Sha256::digest(api_key.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect()
+    Sha256::digest(api_key.as_bytes())
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect()
 }
 
 /// Comparación en tiempo constante (para secretos de igual longitud conocida).
@@ -27,7 +30,10 @@ mod tests {
     #[test]
     fn hash_is_sha256_hex() {
         // printf 'abc' | sha256sum
-        assert_eq!(hash("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            hash("abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]

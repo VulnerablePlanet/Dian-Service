@@ -1,7 +1,9 @@
 [package]
 name = "api-server"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "api-server"
@@ -33,5 +35,8 @@ zip = { workspace = true }
 
 [dev-dependencies]
 core-domain = { path = "../core-domain", features = ["testing"] }
-tower = { version = "0.5", features = ["util"] }
-http-body-util = "0.1"
+tower = { workspace = true }
+http-body-util = { workspace = true }
+
+[lints]
+workspace = true

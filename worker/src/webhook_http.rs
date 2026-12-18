@@ -28,18 +28,28 @@ fn rejected(message: impl Into<String>) -> DomainError {
 impl HttpWebhookSender {
     /// Direcciones verificadas a las que se puede conectar (todas las resueltas: un host con
     /// IPv6 e IPv4 debe poder usar la segunda si la primera no responde).
-    async fn vetted_addresses(&self, url: &url::Url) -> Result<(Option<String>, Vec<SocketAddr>), DomainError> {
+    async fn vetted_addresses(
+        &self,
+        url: &url::Url,
+    ) -> Result<(Option<String>, Vec<SocketAddr>), DomainError> {
         match url.scheme() {
             "https" => {}
             "http" if self.allow_http => {}
             other => return Err(rejected(format!("scheme '{}' is not allowed", other))),
         }
-        let port = url.port_or_known_default().ok_or_else(|| rejected("no port"))?;
+        let port = url
+            .port_or_known_default()
+            .ok_or_else(|| rejected("no port"))?;
         let (domain, addresses): (Option<String>, Vec<SocketAddr>) = match url.host() {
             Some(url::Host::Domain(domain)) => {
                 let resolved = tokio::net::lookup_host((domain, port))
                     .await
-                    .map_err(|e| DomainError::Internal(format!("DNS resolution of {} failed: {}", domain, e)))?
+                    .map_err(|e| {
+                        DomainError::internal_from(
+                            format!("DNS resolution of {} failed: {}", domain, e),
+                            e,
+                        )
+                    })?
                     .collect();
                 (Some(domain.to_string()), resolved)
             }
@@ -48,12 +58,16 @@ impl HttpWebhookSender {
             None => return Err(rejected("no host")),
         };
         if addresses.is_empty() {
-            return Err(DomainError::Internal(format!("{} did not resolve", url)));
+            return Err(DomainError::internal(format!("{} did not resolve", url)));
         }
         // Basta una dirección interna para rechazar: el cliente podría elegir cualquiera.
         if !self.allow_private_networks {
             if let Some(internal) = addresses.iter().find(|a| !is_public_ip(a.ip())) {
-                return Err(rejected(format!("{} resolves to a non-public address ({})", url, internal.ip())));
+                return Err(rejected(format!(
+                    "{} resolves to a non-public address ({})",
+                    url,
+                    internal.ip()
+                )));
             }
         }
         Ok((domain, addresses))
@@ -62,7 +76,12 @@ impl HttpWebhookSender {
 
 #[async_trait]
 impl WebhookSender for HttpWebhookSender {
-    async fn post(&self, target_url: &str, headers: &[(&str, String)], body: &str) -> Result<u16, DomainError> {
+    async fn post(
+        &self,
+        target_url: &str,
+        headers: &[(&str, String)],
+        body: &str,
+    ) -> Result<u16, DomainError> {
         let url = url::Url::parse(target_url).map_err(|e| rejected(e.to_string()))?;
         let (domain, addresses) = self.vetted_addresses(&url).await?;
         send(url, domain.as_deref(), &addresses, headers, body).await
@@ -88,16 +107,19 @@ async fn send(
     }
     let client = builder
         .build()
-        .map_err(|e| DomainError::Internal(format!("HTTP client: {}", e)))?;
+        .map_err(|e| DomainError::internal_from(format!("HTTP client: {}", e), e))?;
 
-    let mut request = client.post(url).header("Content-Type", "application/json").body(body.to_string());
+    let mut request = client
+        .post(url)
+        .header("Content-Type", "application/json")
+        .body(body.to_string());
     for (name, value) in headers {
         request = request.header(*name, value);
     }
     let response = request
         .send()
         .await
-        .map_err(|e| DomainError::Internal(format!("webhook request failed: {}", e)))?;
+        .map_err(|e| DomainError::internal_from(format!("webhook request failed: {}", e), e))?;
     // El cuerpo de la respuesta no se lee: solo importa el código.
     Ok(response.status().as_u16())
 }
@@ -126,15 +148,24 @@ mod tests {
             );
             let _ = socket.write_all(response.as_bytes()).await;
         });
-        (format!("http://localhost:{}/hooks", address.port()), captured)
+        (
+            format!("http://localhost:{}/hooks", address.port()),
+            captured,
+        )
     }
 
-    const DEV: HttpWebhookSender = HttpWebhookSender { allow_http: true, allow_private_networks: true };
+    const DEV: HttpWebhookSender = HttpWebhookSender {
+        allow_http: true,
+        allow_private_networks: true,
+    };
 
     #[tokio::test]
     async fn posts_with_headers_and_returns_the_status() {
         let (url, request) = server("204 No Content").await;
-        let status = DEV.post(&url, &[("X-Dian-Webhook-Id", "abc".into())], r#"{"a":1}"#).await.unwrap();
+        let status = DEV
+            .post(&url, &[("X-Dian-Webhook-Id", "abc".into())], r#"{"a":1}"#)
+            .await
+            .unwrap();
         assert_eq!(status, 204);
         let request = request.lock().unwrap().to_ascii_lowercase();
         assert!(request.starts_with("post /hooks"));
@@ -152,7 +183,9 @@ mod tests {
             SocketAddr::new(std::net::Ipv6Addr::LOCALHOST.into(), port),
             SocketAddr::new(std::net::Ipv4Addr::LOCALHOST.into(), port),
         ];
-        let status = send(url, Some("localhost"), &unreachable_first, &[], "{}").await.unwrap();
+        let status = send(url, Some("localhost"), &unreachable_first, &[], "{}")
+            .await
+            .unwrap();
         assert_eq!(status, 200);
         assert!(request.lock().unwrap().starts_with("POST /hooks"));
     }
@@ -175,7 +208,12 @@ mod tests {
             "http://8.8.8.8/h",
         ] {
             let error = strict.post(url, &[], "{}").await.unwrap_err();
-            assert!(matches!(error, DomainError::Validation(_)), "{} -> {:?}", url, error);
+            assert!(
+                matches!(error, DomainError::Validation(_)),
+                "{} -> {:?}",
+                url,
+                error
+            );
         }
     }
 }

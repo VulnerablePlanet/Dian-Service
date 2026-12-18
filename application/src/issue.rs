@@ -9,7 +9,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use ubl_engine::error::UblError;
-use ubl_engine::payload::{InvoicePayload, PayrollPayload, SupportDocumentPayload};
+use ubl_engine::payload::{
+    InvoiceDocumentType, InvoicePayload, PayrollPayload, SupportDocumentPayload,
+};
 use uuid::Uuid;
 
 /// Longitud máxima admitida para una clave de idempotencia.
@@ -42,7 +44,11 @@ fn request_hash(document_type: DocumentType, payload: &serde_json::Value) -> Str
     hasher.update(document_type.as_str().as_bytes());
     hasher.update(b"\n");
     hasher.update(payload.to_string().as_bytes());
-    hasher.finalize().iter().map(|b| format!("{:02x}", b)).collect()
+    hasher
+        .finalize()
+        .iter()
+        .map(|b| format!("{:02x}", b))
+        .collect()
 }
 
 fn idempotency(
@@ -81,7 +87,8 @@ impl IssueService {
         payload: &P,
         idempotency_key: Option<String>,
     ) -> Result<IssueOutcome, DomainError> {
-        let payload = serde_json::to_value(payload).map_err(|e| DomainError::Internal(e.to_string()))?;
+        let payload = serde_json::to_value(payload)
+            .map_err(|e| DomainError::internal_from(e.to_string(), e))?;
         let idempotency = idempotency(idempotency_key, document_type, &payload)?;
         let id = Uuid::new_v4();
         self.documents
@@ -110,13 +117,20 @@ impl IssueService {
     ) -> Result<IssueOutcome, DomainError> {
         payload.validate().map_err(validation)?;
         require_issuer(tenant, &payload.company_nit, "emisor")?;
-        let document_type = match payload.document_type.as_str() {
-            "credit_note" => DocumentType::CreditNote,
-            "debit_note" => DocumentType::DebitNote,
-            _ => DocumentType::Invoice,
+        let document_type = match payload.document_type {
+            InvoiceDocumentType::CreditNote => DocumentType::CreditNote,
+            InvoiceDocumentType::DebitNote => DocumentType::DebitNote,
+            InvoiceDocumentType::Invoice => DocumentType::Invoice,
         };
-        self.issue(tenant, document_type, &payload.prefix, Some(payload.number), &payload, idempotency_key)
-            .await
+        self.issue(
+            tenant,
+            document_type,
+            &payload.prefix,
+            Some(payload.number),
+            &payload,
+            idempotency_key,
+        )
+        .await
     }
 
     pub async fn issue_payroll(
@@ -127,8 +141,15 @@ impl IssueService {
     ) -> Result<IssueOutcome, DomainError> {
         payload.validate().map_err(validation)?;
         require_issuer(tenant, &payload.employer_nit, "empleador")?;
-        self.issue(tenant, DocumentType::Payroll, &payload.prefix, Some(payload.number), &payload, idempotency_key)
-            .await
+        self.issue(
+            tenant,
+            DocumentType::Payroll,
+            &payload.prefix,
+            Some(payload.number),
+            &payload,
+            idempotency_key,
+        )
+        .await
     }
 
     /// El servidor asigna el consecutivo; el `number` del cuerpo se ignora.
@@ -140,8 +161,15 @@ impl IssueService {
     ) -> Result<IssueOutcome, DomainError> {
         payload.validate().map_err(validation)?;
         require_issuer(tenant, &payload.buyer_nit, "comprador")?;
-        self.issue(tenant, DocumentType::SupportDocument, &payload.prefix, None, &payload, idempotency_key)
-            .await
+        self.issue(
+            tenant,
+            DocumentType::SupportDocument,
+            &payload.prefix,
+            None,
+            &payload,
+            idempotency_key,
+        )
+        .await
     }
 }
 
@@ -163,13 +191,21 @@ mod tests {
         let mut payload = invoice_payload(1);
         payload.technical_key = Some("client-supplied-secret".into());
 
-        let outcome = service(&store).issue_invoice(&tenant, payload, None).await.unwrap();
-        let IssueOutcome::Created(issued) = outcome else { panic!("expected Created") };
+        let outcome = service(&store)
+            .issue_invoice(&tenant, payload, None)
+            .await
+            .unwrap();
+        let IssueOutcome::Created(issued) = outcome else {
+            panic!("expected Created")
+        };
 
         let doc = store.document(issued.document_id).unwrap();
         assert_eq!(doc.status, DocumentStatus::Pending);
         assert_eq!(doc.document_number, 1);
-        assert!(doc.payload.get("technical_key").is_none(), "secrets must not be persisted");
+        assert!(
+            doc.payload.get("technical_key").is_none(),
+            "secrets must not be persisted"
+        );
         let jobs = store.jobs_for(issued.document_id);
         assert_eq!(jobs.len(), 1);
         assert_eq!(jobs[0].kind, JobKind::Transmit);
@@ -193,8 +229,14 @@ mod tests {
         store.add_range(range(&tenant, DocumentType::Invoice, "FE", 1));
         let svc = service(&store);
 
-        let first = svc.issue_invoice(&tenant, invoice_payload(1), Some("k1".into())).await.unwrap();
-        let again = svc.issue_invoice(&tenant, invoice_payload(1), Some("k1".into())).await.unwrap();
+        let first = svc
+            .issue_invoice(&tenant, invoice_payload(1), Some("k1".into()))
+            .await
+            .unwrap();
+        let again = svc
+            .issue_invoice(&tenant, invoice_payload(1), Some("k1".into()))
+            .await
+            .unwrap();
         let (IssueOutcome::Created(a), IssueOutcome::Replayed(b)) = (first, again) else {
             panic!("expected Created then Replayed")
         };
@@ -203,7 +245,8 @@ mod tests {
         let mut different = invoice_payload(1);
         different.customer_name = "Otro".into();
         assert!(matches!(
-            svc.issue_invoice(&tenant, different, Some("k1".into())).await,
+            svc.issue_invoice(&tenant, different, Some("k1".into()))
+                .await,
             Err(DomainError::Validation(_))
         ));
     }
@@ -214,8 +257,10 @@ mod tests {
         store.add_range(range(&tenant, DocumentType::SupportDocument, "DS", 5000));
         let mut payload = support_payload();
         payload.number = 1;
-        let IssueOutcome::Created(issued) =
-            service(&store).issue_support_document(&tenant, payload, None).await.unwrap()
+        let IssueOutcome::Created(issued) = service(&store)
+            .issue_support_document(&tenant, payload, None)
+            .await
+            .unwrap()
         else {
             panic!("expected Created")
         };
@@ -227,14 +272,23 @@ mod tests {
         let (store, tenant) = store_with_tenant();
         store.add_range(range(&tenant, DocumentType::Invoice, "FE", 1));
         let long = "x".repeat(MAX_IDEMPOTENCY_KEY_LEN + 1);
-        assert!(service(&store).issue_invoice(&tenant, invoice_payload(1), Some(long)).await.is_err());
+        assert!(service(&store)
+            .issue_invoice(&tenant, invoice_payload(1), Some(long))
+            .await
+            .is_err());
     }
 
     #[test]
     fn request_hash_ignores_field_order() {
         let a: serde_json::Value = serde_json::from_str(r#"{"a":1,"b":2}"#).unwrap();
         let b: serde_json::Value = serde_json::from_str(r#"{"b":2,"a":1}"#).unwrap();
-        assert_eq!(request_hash(DocumentType::Invoice, &a), request_hash(DocumentType::Invoice, &b));
-        assert_ne!(request_hash(DocumentType::Invoice, &a), request_hash(DocumentType::Payroll, &a));
+        assert_eq!(
+            request_hash(DocumentType::Invoice, &a),
+            request_hash(DocumentType::Invoice, &b)
+        );
+        assert_ne!(
+            request_hash(DocumentType::Invoice, &a),
+            request_hash(DocumentType::Payroll, &a)
+        );
     }
 }

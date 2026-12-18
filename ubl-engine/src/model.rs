@@ -14,7 +14,10 @@ const SYNTHETIC_LINE_DESCRIPTION: &str = "Venta de bienes y/o servicios";
 
 fn decimal(field: &str, value: f64, max_scale: u32, allow_zero: bool) -> Result<Decimal, UblError> {
     if !value.is_finite() {
-        return Err(UblError::Validation(format!("{} no es un numero valido", field)));
+        return Err(UblError::Validation(format!(
+            "{} no es un numero valido",
+            field
+        )));
     }
     let d = Decimal::from_str(&value.to_string())
         .map_err(|_| UblError::Validation(format!("{} no es representable", field)))?
@@ -23,11 +26,18 @@ fn decimal(field: &str, value: f64, max_scale: u32, allow_zero: bool) -> Result<
         return Err(UblError::Validation(format!(
             "{} debe ser {}",
             field,
-            if allow_zero { "mayor o igual a cero" } else { "mayor que cero" }
+            if allow_zero {
+                "mayor o igual a cero"
+            } else {
+                "mayor que cero"
+            }
         )));
     }
     if d.scale() > max_scale {
-        return Err(UblError::Validation(format!("{} admite como maximo {} decimales", field, max_scale)));
+        return Err(UblError::Validation(format!(
+            "{} admite como maximo {} decimales",
+            field, max_scale
+        )));
     }
     Ok(d)
 }
@@ -77,13 +87,28 @@ struct ComputedLine {
 /// Calcula las líneas y comprueba que cuadren con los totales: la suma de los valores de
 /// línea debe ser `net` y la suma de los IVA de línea debe ser `tax`. Sin líneas, genera una
 /// única línea equivalente a los totales.
-pub fn compute_lines(lines: Option<&[LinePayload]>, net: Decimal, tax: Decimal) -> Result<Vec<LineData>, UblError> {
-    Ok(compute(lines, net, tax)?.into_iter().map(|l| l.data).collect())
+pub fn compute_lines(
+    lines: Option<&[LinePayload]>,
+    net: Decimal,
+    tax: Decimal,
+) -> Result<Vec<LineData>, UblError> {
+    Ok(compute(lines, net, tax)?
+        .into_iter()
+        .map(|l| l.data)
+        .collect())
 }
 
-fn compute(lines: Option<&[LinePayload]>, net: Decimal, tax: Decimal) -> Result<Vec<ComputedLine>, UblError> {
+fn compute(
+    lines: Option<&[LinePayload]>,
+    net: Decimal,
+    tax: Decimal,
+) -> Result<Vec<ComputedLine>, UblError> {
     let Some(lines) = lines else {
-        let percent = if net.is_zero() { Decimal::ZERO } else { round2(tax * Decimal::from(100) / net) };
+        let percent = if net.is_zero() {
+            Decimal::ZERO
+        } else {
+            round2(tax * Decimal::from(100) / net)
+        };
         return Ok(vec![ComputedLine {
             data: LineData {
                 id: 1,
@@ -102,24 +127,52 @@ fn compute(lines: Option<&[LinePayload]>, net: Decimal, tax: Decimal) -> Result<
     };
 
     if lines.is_empty() || lines.len() > MAX_LINES {
-        return Err(UblError::Validation(format!("lines debe tener entre 1 y {} elementos", MAX_LINES)));
+        return Err(UblError::Validation(format!(
+            "lines debe tener entre 1 y {} elementos",
+            MAX_LINES
+        )));
     }
 
     let mut computed = Vec::with_capacity(lines.len());
     for (index, line) in lines.iter().enumerate() {
         let n = index + 1;
         if line.description.trim().is_empty() || line.description.chars().count() > 300 {
-            return Err(UblError::Validation(format!("lines[{}].description debe tener entre 1 y 300 caracteres", n)));
+            return Err(UblError::Validation(format!(
+                "lines[{}].description debe tener entre 1 y 300 caracteres",
+                n
+            )));
         }
         let quantity = decimal(&format!("lines[{}].quantity", n), line.quantity, 6, false)?;
-        let unit_price = decimal(&format!("lines[{}].unit_price", n), line.unit_price, 4, true)?;
-        let percent = decimal(&format!("lines[{}].tax_percent", n), line.tax_percent, 2, true)?;
+        let unit_price = decimal(
+            &format!("lines[{}].unit_price", n),
+            line.unit_price,
+            4,
+            true,
+        )?;
+        let percent = decimal(
+            &format!("lines[{}].tax_percent", n),
+            line.tax_percent,
+            2,
+            true,
+        )?;
         if percent > Decimal::from(100) {
-            return Err(UblError::Validation(format!("lines[{}].tax_percent no puede superar 100", n)));
+            return Err(UblError::Validation(format!(
+                "lines[{}].tax_percent no puede superar 100",
+                n
+            )));
         }
-        let unit_code = line.unit_code.clone().unwrap_or_else(|| DEFAULT_UNIT_CODE.to_string());
-        if unit_code.is_empty() || unit_code.len() > 3 || !unit_code.chars().all(|c| c.is_ascii_alphanumeric()) {
-            return Err(UblError::Validation(format!("lines[{}].unit_code no es un codigo valido", n)));
+        let unit_code = line
+            .unit_code
+            .clone()
+            .unwrap_or_else(|| DEFAULT_UNIT_CODE.to_string());
+        if unit_code.is_empty()
+            || unit_code.len() > 3
+            || !unit_code.chars().all(|c| c.is_ascii_alphanumeric())
+        {
+            return Err(UblError::Validation(format!(
+                "lines[{}].unit_code no es un codigo valido",
+                n
+            )));
         }
         let line_extension = round2(quantity * unit_price);
         let tax_amount = round2(line_extension * percent / Decimal::from(100));
@@ -160,7 +213,11 @@ fn compute(lines: Option<&[LinePayload]>, net: Decimal, tax: Decimal) -> Result<
 }
 
 /// Subtotales de IVA agrupados por tarifa.
-pub fn tax_subtotals(lines: Option<&[LinePayload]>, net: Decimal, tax: Decimal) -> Result<Vec<TaxSubtotalData>, UblError> {
+pub fn tax_subtotals(
+    lines: Option<&[LinePayload]>,
+    net: Decimal,
+    tax: Decimal,
+) -> Result<Vec<TaxSubtotalData>, UblError> {
     let mut groups: BTreeMap<Decimal, (Decimal, Decimal)> = BTreeMap::new();
     for line in compute(lines, net, tax)? {
         let entry = groups.entry(line.tax_percent).or_default();
@@ -191,7 +248,9 @@ pub struct PartyData {
 impl PartyData {
     pub fn new(id_type: &str, id: &str, name: &str) -> Self {
         let check_digit = if id_type == "31" {
-            core_domain::nit::check_digit(id).map(|d| d.to_string()).unwrap_or_default()
+            core_domain::nit::check_digit(id)
+                .map(|d| d.to_string())
+                .unwrap_or_default()
         } else {
             String::new()
         };
@@ -272,10 +331,17 @@ mod tests {
 
     #[test]
     fn subtotals_are_grouped_by_rate() {
-        let lines = vec![line(1.0, 100.0, 19.0), line(1.0, 200.0, 19.0), line(1.0, 50.0, 5.0)];
+        let lines = vec![
+            line(1.0, 100.0, 19.0),
+            line(1.0, 200.0, 19.0),
+            line(1.0, 50.0, 5.0),
+        ];
         let subtotals = tax_subtotals(Some(&lines), d("350"), d("59.5")).unwrap();
         assert_eq!(subtotals.len(), 2);
-        assert_eq!((subtotals[1].taxable.as_str(), subtotals[1].tax.as_str()), ("300.00", "57.00"));
+        assert_eq!(
+            (subtotals[1].taxable.as_str(), subtotals[1].tax.as_str()),
+            ("300.00", "57.00")
+        );
     }
 
     #[test]

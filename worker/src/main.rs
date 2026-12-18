@@ -18,8 +18,8 @@ use core_domain::ports::JobRepository;
 use crypto_signer::signer::{SignerConfig, TenantSigner};
 use dian_soap_client::client::DianSoapClientImpl;
 use infra_postgres::PgStore;
-use sqlx::postgres::PgPoolOptions;
 use metrics::WorkerMetrics;
+use sqlx::postgres::PgPoolOptions;
 use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -99,9 +99,16 @@ impl WorkerConfig {
             breaker_threshold: parsed_env("BREAKER_FAILURE_THRESHOLD", 3)?,
             breaker_cooldown: seconds_env("BREAKER_COOLDOWN_SECS", 30)?,
             // `off` desactiva el listener de sondas y métricas.
-            metrics_addr: match optional_env("METRICS_ADDR").as_deref().unwrap_or("0.0.0.0:9091") {
+            metrics_addr: match optional_env("METRICS_ADDR")
+                .as_deref()
+                .unwrap_or("0.0.0.0:9091")
+            {
                 "off" => None,
-                value => Some(value.parse().map_err(|_| format!("Invalid METRICS_ADDR '{}'", value))?),
+                value => Some(
+                    value
+                        .parse()
+                        .map_err(|_| format!("Invalid METRICS_ADDR '{}'", value))?,
+                ),
             },
             // Solo desarrollo: entregar webhooks por http:// o a redes privadas.
             webhooks: webhook_http::HttpWebhookSender {
@@ -135,12 +142,18 @@ async fn main() {
     let signer = Arc::new(TenantSigner::new(signer_config, store.clone()));
     info!(signing_mode = ?signer.mode(), "Firma configurada");
     // Los envelopes SOAP se firman (WS-Security) con el mismo certificado del tenant.
-    let soap = Arc::new(DianSoapClientImpl::new(
-        signer.clone(),
-        config.dian_hab_url.clone(),
-        config.dian_prod_url.clone(),
+    let soap = Arc::new(
+        DianSoapClientImpl::new(
+            signer.clone(),
+            config.dian_hab_url.clone(),
+            config.dian_prod_url.clone(),
+        )
+        .unwrap_or_else(|e| exit_with(&format!("Failed to initialize SOAP client: {}", e))),
+    );
+    let breakers = Arc::new(Breakers::new(
+        config.breaker_threshold,
+        config.breaker_cooldown,
     ));
-    let breakers = Arc::new(Breakers::new(config.breaker_threshold, config.breaker_cooldown));
     let processor = Arc::new(DocumentProcessor::new(
         store.clone(),
         store.clone(),
@@ -158,7 +171,8 @@ async fn main() {
 
     let metrics = Arc::new(WorkerMetrics::default());
     if let Some(addr) = config.metrics_addr {
-        let mut registry = observability::prometheus_client::registry::Registry::with_prefix("dian_worker");
+        let mut registry =
+            observability::prometheus_client::registry::Registry::with_prefix("dian_worker");
         metrics.register(&mut registry);
         let router = axum::Router::new()
             .merge(observability::probe_routes(store.clone()))
@@ -174,13 +188,23 @@ async fn main() {
             }
         });
     }
-    tokio::spawn(sampler(store.clone(), breakers, metrics.clone(), shutdown_rx.clone()));
+    tokio::spawn(sampler(
+        store.clone(),
+        breakers,
+        metrics.clone(),
+        shutdown_rx.clone(),
+    ));
     let dispatcher = Arc::new(WebhookDispatcher::new(
         store.clone(),
         Arc::new(config.webhooks),
         DispatchConfig::default(),
     ));
-    let webhooks = tokio::spawn(webhook_loop(dispatcher, metrics.clone(), config.poll_interval, shutdown_rx.clone()));
+    let webhooks = tokio::spawn(webhook_loop(
+        dispatcher,
+        metrics.clone(),
+        config.poll_interval,
+        shutdown_rx.clone(),
+    ));
 
     tokio::spawn(contingency_reconciler(
         processor.clone(),
@@ -194,7 +218,15 @@ async fn main() {
         "Worker listo"
     );
     let semaphore = Arc::new(Semaphore::new(config.max_concurrent_jobs));
-    claim_loop(&config, store, processor, metrics, semaphore.clone(), shutdown_rx).await;
+    claim_loop(
+        &config,
+        store,
+        processor,
+        metrics,
+        semaphore.clone(),
+        shutdown_rx,
+    )
+    .await;
 
     info!("Apagado: esperando a que terminen los trabajos en curso");
     let all = u32::try_from(config.max_concurrent_jobs).unwrap_or(u32::MAX);
@@ -204,10 +236,15 @@ async fn main() {
     if drained {
         info!("Worker detenido sin trabajos pendientes");
     } else {
-        warn!("Trabajos aun en curso al vencer SHUTDOWN_GRACE_SECS; se retomaran al vencer su lease");
+        warn!(
+            "Trabajos aun en curso al vencer SHUTDOWN_GRACE_SECS; se retomaran al vencer su lease"
+        );
     }
     // Una entrega interrumpida se reenvía al vencer su lease (el receptor deduplica por id).
-    if tokio::time::timeout(Duration::from_secs(15), webhooks).await.is_err() {
+    if tokio::time::timeout(Duration::from_secs(15), webhooks)
+        .await
+        .is_err()
+    {
         warn!("Entregas de webhooks aun en curso al apagar; se reenviaran al vencer su lease");
     }
 }
@@ -259,10 +296,15 @@ async fn claim_loop(
             continue;
         }
 
-        match store.claim(&config.worker_id, free as i64, config.job_lease).await {
+        match store
+            .claim(&config.worker_id, free as i64, config.job_lease)
+            .await
+        {
             Ok(jobs) if !jobs.is_empty() => {
                 for job in jobs {
-                    let Ok(permit) = semaphore.clone().acquire_owned().await else { return };
+                    let Ok(permit) = semaphore.clone().acquire_owned().await else {
+                        return;
+                    };
                     let processor = processor.clone();
                     let metrics = metrics.clone();
                     let timeout = config.job_timeout;
@@ -360,7 +402,9 @@ async fn shutdown_signal() {
     };
     #[cfg(unix)]
     let terminate = async {
-        if let Ok(mut signal) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        if let Ok(mut signal) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
             signal.recv().await;
         }
     };

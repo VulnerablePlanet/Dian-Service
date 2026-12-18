@@ -1,7 +1,9 @@
 [package]
 name = "core-domain"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [features]
 testing = []
@@ -15,3 +17,6 @@ chrono = { workspace = true }
 thiserror = { workspace = true }
 async-trait = { workspace = true }
 sha2 = { workspace = true }
+
+[lints]
+workspace = true

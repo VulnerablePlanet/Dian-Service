@@ -27,15 +27,33 @@ impl TemplateEngine {
         let mut env = Environment::new();
         for (name, source) in [
             ("macros.xml", include_str!("../templates/macros.xml")),
-            ("invoice.xml", include_str!("../templates/invoice_template.xml")),
-            ("credit_note.xml", include_str!("../templates/credit_note_template.xml")),
-            ("debit_note.xml", include_str!("../templates/debit_note_template.xml")),
-            ("attached_document.xml", include_str!("../templates/attached_document_template.xml")),
-            ("application_response.xml", include_str!("../templates/application_response_template.xml")),
-            ("payroll.xml", include_str!("../templates/payroll_template.xml")),
+            (
+                "invoice.xml",
+                include_str!("../templates/invoice_template.xml"),
+            ),
+            (
+                "credit_note.xml",
+                include_str!("../templates/credit_note_template.xml"),
+            ),
+            (
+                "debit_note.xml",
+                include_str!("../templates/debit_note_template.xml"),
+            ),
+            (
+                "attached_document.xml",
+                include_str!("../templates/attached_document_template.xml"),
+            ),
+            (
+                "application_response.xml",
+                include_str!("../templates/application_response_template.xml"),
+            ),
+            (
+                "payroll.xml",
+                include_str!("../templates/payroll_template.xml"),
+            ),
         ] {
             env.add_template(name, source)
-                .unwrap_or_else(|e| panic!("invalid template {}: {}", name, e));
+                .unwrap_or_else(|e| panic!("BUG: embedded template {} must compile: {}", name, e));
         }
         Self { env }
     }

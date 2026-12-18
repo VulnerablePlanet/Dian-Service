@@ -8,7 +8,9 @@ use core_domain::testing::InMemoryStore;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use ubl_engine::payload::{InvoicePayload, PayrollPayload, SupportDocumentPayload};
+use ubl_engine::payload::{
+    Environment, InvoiceDocumentType, InvoicePayload, PayrollPayload, SupportDocumentPayload,
+};
 use uuid::Uuid;
 
 pub fn store_with_tenant() -> (Arc<InMemoryStore>, Tenant) {
@@ -28,7 +30,12 @@ pub fn store_with_tenant() -> (Arc<InMemoryStore>, Tenant) {
     (store, tenant)
 }
 
-pub fn range(tenant: &Tenant, document_type: DocumentType, prefix: &str, from: i32) -> NumberingRange {
+pub fn range(
+    tenant: &Tenant,
+    document_type: DocumentType,
+    prefix: &str,
+    from: i32,
+) -> NumberingRange {
     NumberingRange {
         id: Uuid::new_v4(),
         tenant_id: tenant.id,
@@ -58,9 +65,9 @@ pub fn invoice_payload(number: i32) -> InvoicePayload {
         net_amount: 100000.0,
         tax_amount: 19000.0,
         total_amount: 119000.0,
-        environment: "2".into(),
+        environment: Environment::Testing,
         technical_key: None,
-        document_type: "invoice".into(),
+        document_type: InvoiceDocumentType::Invoice,
         test_set_id: None,
         lines: None,
         billing_reference: None,
@@ -84,7 +91,7 @@ pub fn payroll_payload(number: i32) -> PayrollPayload {
         deducido: 60000.0,
         total: 1440000.0,
         software_pin: "pin".into(),
-        environment: "2".into(),
+        environment: Environment::Testing,
     }
 }
 
@@ -102,7 +109,7 @@ pub fn support_payload() -> SupportDocumentPayload {
         tax_amount: 19000.0,
         total_amount: 119000.0,
         software_pin: "pin".into(),
-        environment: "2".into(),
+        environment: Environment::Testing,
         lines: None,
     }
 }
@@ -119,7 +126,10 @@ impl CryptoSigner for FakeSigner {
     async fn sign_for_tenant(&self, tenant_id: Uuid, xml: &str) -> Result<String, DomainError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
         if self.fail {
-            return Err(DomainError::Crypto(format!("Tenant {} has no active certificate", tenant_id)));
+            return Err(DomainError::crypto(format!(
+                "Tenant {} has no active certificate",
+                tenant_id
+            )));
         }
         Ok(xml.replace(
             "<!-- PLACEHOLDER_FOR_SIGNATURE -->",
@@ -127,7 +137,11 @@ impl CryptoSigner for FakeSigner {
         ))
     }
 
-    async fn sign_soap_for_tenant(&self, tenant_id: Uuid, envelope: &str) -> Result<String, DomainError> {
+    async fn sign_soap_for_tenant(
+        &self,
+        tenant_id: Uuid,
+        envelope: &str,
+    ) -> Result<String, DomainError> {
         Ok(envelope.replace(
             core_domain::ports::WSSE_SECURITY_PLACEHOLDER,
             &format!("<fake-wsse tenant=\"{}\"/>", tenant_id),
@@ -180,44 +194,82 @@ impl ScriptedSoap {
         let bytes = self.last_zip.lock().unwrap().clone();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
         let mut xml = String::new();
-        archive.by_index(0).unwrap().read_to_string(&mut xml).unwrap();
+        archive
+            .by_index(0)
+            .unwrap()
+            .read_to_string(&mut xml)
+            .unwrap();
         xml
     }
 }
 
-fn next<T>(queue: &Mutex<VecDeque<Result<T, String>>>, default: Result<T, String>) -> Result<T, DomainError> {
+fn next<T>(
+    queue: &Mutex<VecDeque<Result<T, String>>>,
+    default: Result<T, String>,
+) -> Result<T, DomainError> {
     queue
         .lock()
         .unwrap()
         .pop_front()
         .unwrap_or(default)
-        .map_err(DomainError::Soap)
+        .map_err(DomainError::soap)
 }
 
 #[async_trait]
 impl DianSoapClient for ScriptedSoap {
-    async fn send_bill_sync(&self, tenant_id: Uuid, zip: &[u8], _is_hab: bool) -> Result<DianResponse, DomainError> {
+    async fn send_bill_sync(
+        &self,
+        tenant_id: Uuid,
+        zip: &[u8],
+        _is_hab: bool,
+    ) -> Result<DianResponse, DomainError> {
         self.send_calls.fetch_add(1, Ordering::SeqCst);
         *self.last_tenant.lock().unwrap() = Some(tenant_id);
         *self.last_zip.lock().unwrap() = zip.to_vec();
         next(&self.send, ok("00"))
     }
-    async fn send_bill_async(&self, _tenant_id: Uuid, _zip: &[u8], _is_hab: bool) -> Result<String, DomainError> {
+    async fn send_bill_async(
+        &self,
+        _tenant_id: Uuid,
+        _zip: &[u8],
+        _is_hab: bool,
+    ) -> Result<String, DomainError> {
         Ok("track".into())
     }
-    async fn send_test_set_async(&self, _tenant_id: Uuid, zip: &[u8], _id: &str, _is_hab: bool) -> Result<String, DomainError> {
+    async fn send_test_set_async(
+        &self,
+        _tenant_id: Uuid,
+        zip: &[u8],
+        _id: &str,
+        _is_hab: bool,
+    ) -> Result<String, DomainError> {
         *self.last_zip.lock().unwrap() = zip.to_vec();
         next(&self.test_set, Ok("zip-key-1".into()))
     }
-    async fn get_status(&self, _tenant_id: Uuid, _track_id: &str, _is_hab: bool) -> Result<DianResponse, DomainError> {
+    async fn get_status(
+        &self,
+        _tenant_id: Uuid,
+        _track_id: &str,
+        _is_hab: bool,
+    ) -> Result<DianResponse, DomainError> {
         self.status_calls.fetch_add(1, Ordering::SeqCst);
         next(&self.status, ok("66"))
     }
-    async fn get_status_zip(&self, _tenant_id: Uuid, _track_id: &str, _is_hab: bool) -> Result<DianResponse, DomainError> {
+    async fn get_status_zip(
+        &self,
+        _tenant_id: Uuid,
+        _track_id: &str,
+        _is_hab: bool,
+    ) -> Result<DianResponse, DomainError> {
         self.status_zip_calls.fetch_add(1, Ordering::SeqCst);
         next(&self.status_zip, ok("00"))
     }
-    async fn send_event_update_status(&self, tenant_id: Uuid, _zip: &[u8], _is_hab: bool) -> Result<DianResponse, DomainError> {
+    async fn send_event_update_status(
+        &self,
+        tenant_id: Uuid,
+        _zip: &[u8],
+        _is_hab: bool,
+    ) -> Result<DianResponse, DomainError> {
         *self.last_tenant.lock().unwrap() = Some(tenant_id);
         next(&self.send, ok("00"))
     }

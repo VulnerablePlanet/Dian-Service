@@ -54,7 +54,9 @@ impl Default for WorkerMetrics {
             webhooks: Family::default(),
             jobs: Family::default(),
             // 50 ms .. ~100 s
-            duration: Family::new_with_constructor(|| Histogram::new(exponential_buckets(0.05, 2.0, 12))),
+            duration: Family::new_with_constructor(|| {
+                Histogram::new(exponential_buckets(0.05, 2.0, 12))
+            }),
             in_flight: Gauge::default(),
             queue: Family::default(),
             breaker_open: Family::default(),
@@ -64,15 +66,31 @@ impl Default for WorkerMetrics {
 
 impl WorkerMetrics {
     pub fn register(&self, registry: &mut Registry) {
-        registry.register("jobs", "Jobs processed by kind and outcome", self.jobs.clone());
+        registry.register(
+            "jobs",
+            "Jobs processed by kind and outcome",
+            self.jobs.clone(),
+        );
         registry.register(
             "webhook_deliveries",
             "Webhook delivery attempts by outcome (delivered, retried, dead)",
             self.webhooks.clone(),
         );
-        registry.register("job_duration_seconds", "Job processing time", self.duration.clone());
-        registry.register("jobs_in_flight", "Jobs being processed by this worker", self.in_flight.clone());
-        registry.register("queue_jobs", "Pending jobs by state (ready, scheduled, running, dead)", self.queue.clone());
+        registry.register(
+            "job_duration_seconds",
+            "Job processing time",
+            self.duration.clone(),
+        );
+        registry.register(
+            "jobs_in_flight",
+            "Jobs being processed by this worker",
+            self.in_flight.clone(),
+        );
+        registry.register(
+            "queue_jobs",
+            "Pending jobs by state (ready, scheduled, running, dead)",
+            self.queue.clone(),
+        );
         registry.register(
             "dian_breaker_open",
             "1 while the DIAN circuit breaker of the environment is open or half-open",
@@ -82,16 +100,29 @@ impl WorkerMetrics {
 
     pub fn job_finished(&self, kind: &str, outcome: &str, seconds: f64) {
         self.jobs
-            .get_or_create(&JobLabels { kind: kind.to_string(), outcome: outcome.to_string() })
+            .get_or_create(&JobLabels {
+                kind: kind.to_string(),
+                outcome: outcome.to_string(),
+            })
             .inc();
-        self.duration.get_or_create(&KindLabel { kind: kind.to_string() }).observe(seconds);
+        self.duration
+            .get_or_create(&KindLabel {
+                kind: kind.to_string(),
+            })
+            .observe(seconds);
     }
 
     pub fn webhooks_dispatched(&self, stats: DispatchStats) {
-        for (outcome, count) in [("delivered", stats.delivered), ("retried", stats.retried), ("dead", stats.dead)] {
+        for (outcome, count) in [
+            ("delivered", stats.delivered),
+            ("retried", stats.retried),
+            ("dead", stats.dead),
+        ] {
             if count > 0 {
                 self.webhooks
-                    .get_or_create(&OutcomeLabel { outcome: outcome.to_string() })
+                    .get_or_create(&OutcomeLabel {
+                        outcome: outcome.to_string(),
+                    })
                     .inc_by(count as u64);
             }
         }
@@ -104,15 +135,24 @@ impl WorkerMetrics {
             ("running", depth.running),
             ("dead", depth.dead),
         ] {
-            self.queue.get_or_create(&StateLabel { state: state.to_string() }).set(value);
+            self.queue
+                .get_or_create(&StateLabel {
+                    state: state.to_string(),
+                })
+                .set(value);
         }
     }
 
     pub async fn sample_breakers(&self, breakers: &Breakers) {
-        for (environment, breaker) in [("habilitacion", &breakers.habilitacion), ("produccion", &breakers.produccion)] {
+        for (environment, breaker) in [
+            ("habilitacion", &breakers.habilitacion),
+            ("produccion", &breakers.produccion),
+        ] {
             let open = !matches!(breaker.state().await, BreakerState::Closed);
             self.breaker_open
-                .get_or_create(&EnvironmentLabel { environment: environment.to_string() })
+                .get_or_create(&EnvironmentLabel {
+                    environment: environment.to_string(),
+                })
                 .set(i64::from(open));
         }
     }
@@ -132,11 +172,21 @@ mod tests {
 
         metrics.job_finished("transmit", "handled", 0.2);
         metrics.job_finished("transmit", "timeout", 540.0);
-        metrics.set_queue_depth(QueueDepth { ready: 4, scheduled: 2, running: 1, dead: 3 });
+        metrics.set_queue_depth(QueueDepth {
+            ready: 4,
+            scheduled: 2,
+            running: 1,
+            dead: 3,
+        });
         let breakers = Breakers::new(1, Duration::from_secs(60));
         breakers.produccion.record_failure().await;
         metrics.sample_breakers(&breakers).await;
-        metrics.webhooks_dispatched(DispatchStats { claimed: 3, delivered: 2, retried: 1, dead: 0 });
+        metrics.webhooks_dispatched(DispatchStats {
+            claimed: 3,
+            delivered: 2,
+            retried: 1,
+            dead: 0,
+        });
 
         let mut text = String::new();
         encode(&mut text, &registry).unwrap();

@@ -66,7 +66,10 @@ pub async fn create_invoice(
         .issue
         .issue_invoice(&tenant, payload, idempotency_key(&headers)?)
         .await?;
-    Ok(accepted(outcome, "Factura encolada correctamente para su firmado y transmision"))
+    Ok(accepted(
+        outcome,
+        "Factura encolada correctamente para su firmado y transmision",
+    ))
 }
 
 /// POST /api/v1/payroll
@@ -80,7 +83,10 @@ pub async fn create_payroll(
         .issue
         .issue_payroll(&tenant, payload, idempotency_key(&headers)?)
         .await?;
-    Ok(accepted(outcome, "Reporte de nomina encolado correctamente"))
+    Ok(accepted(
+        outcome,
+        "Reporte de nomina encolado correctamente",
+    ))
 }
 
 /// POST /api/v1/support-documents
@@ -94,7 +100,10 @@ pub async fn create_support_document(
         .issue
         .issue_support_document(&tenant, payload, idempotency_key(&headers)?)
         .await?;
-    Ok(accepted(outcome, "Documento soporte reservado y encolado correctamente"))
+    Ok(accepted(
+        outcome,
+        "Documento soporte reservado y encolado correctamente",
+    ))
 }
 
 /// Representación pública de un documento: los secretos del payload se omiten.
@@ -151,14 +160,20 @@ pub async fn get_document(
         .documents
         .find_tenant_document(tenant.id, doc_id)
         .await?
-        .ok_or_else(|| core_domain::ports::DomainError::NotFound(format!("Documento {} no encontrado", doc_id)))?;
+        .ok_or_else(|| {
+            core_domain::ports::DomainError::NotFound(format!("Documento {} no encontrado", doc_id))
+        })?;
     Ok(Json(document.into()))
 }
 
 /// GET /api/v1/health — 200 si la base de datos responde, 503 si no.
 pub async fn health_check(State(state): State<SharedState>) -> Response {
     match state.health.ping().await {
-        Ok(()) => (StatusCode::OK, Json(json!({ "status": "UP", "database": "CONNECTED" }))).into_response(),
+        Ok(()) => (
+            StatusCode::OK,
+            Json(json!({ "status": "UP", "database": "CONNECTED" })),
+        )
+            .into_response(),
         Err(error) => {
             tracing::error!(%error, "health check failed");
             (

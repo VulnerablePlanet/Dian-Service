@@ -36,7 +36,12 @@ fn invalid(message: impl Into<String>) -> DomainError {
     DomainError::Validation(message.into())
 }
 
-const ATTACHED_INVOICE: &[&str] = &["AttachedDocument", "Attachment", "ExternalReference", "Description"];
+const ATTACHED_INVOICE: &[&str] = &[
+    "AttachedDocument",
+    "Attachment",
+    "ExternalReference",
+    "Description",
+];
 const ATTACHED_RESPONSE: &[&str] = &[
     "AttachedDocument",
     "ParentDocumentLineReference",
@@ -45,8 +50,18 @@ const ATTACHED_RESPONSE: &[&str] = &[
     "ExternalReference",
     "Description",
 ];
-const SUPPLIER: &[&str] = &["Invoice", "AccountingSupplierParty", "Party", "PartyTaxScheme"];
-const CUSTOMER: &[&str] = &["Invoice", "AccountingCustomerParty", "Party", "PartyTaxScheme"];
+const SUPPLIER: &[&str] = &[
+    "Invoice",
+    "AccountingSupplierParty",
+    "Party",
+    "PartyTaxScheme",
+];
+const CUSTOMER: &[&str] = &[
+    "Invoice",
+    "AccountingCustomerParty",
+    "Party",
+    "PartyTaxScheme",
+];
 
 fn path(base: &[&'static str], leaf: &'static str) -> Vec<&'static str> {
     base.iter().copied().chain(std::iter::once(leaf)).collect()
@@ -58,10 +73,29 @@ fn required(doc: &XmlDoc, path: &[&str], what: &str) -> Result<String, DomainErr
         .ok_or_else(|| invalid(format!("No se encontro {}", what)))
 }
 
+async fn verify_signature(
+    verifier: &dyn SignatureVerifier,
+    what: &'static str,
+    xml: &str,
+) -> Result<core_domain::ports::VerifiedSignature, DomainError> {
+    verifier.verify(xml).await.map_err(|e| match e {
+        DomainError::Validation(reason) => {
+            invalid(format!("Firma invalida en {}: {}", what, reason))
+        }
+        other => other,
+    })
+}
+
 impl InboundService {
     /// Sin `verification` solo está disponible el registro no verificado.
-    pub fn new(documents: Arc<dyn DocumentRepository>, verification: Option<InboundVerification>) -> Self {
-        Self { documents, verification }
+    pub fn new(
+        documents: Arc<dyn DocumentRepository>,
+        verification: Option<InboundVerification>,
+    ) -> Self {
+        Self {
+            documents,
+            verification,
+        }
     }
 
     pub fn can_verify(&self) -> bool {
@@ -73,63 +107,105 @@ impl InboundService {
     /// 2. la firma de la factura embebida;
     /// 3. la firma del ApplicationResponse embebido, que debe ser de la DIAN, validar la
     ///    factura (`ResponseCode` 02) y referirse a su CUFE.
-    pub async fn register_verified(&self, tenant: &Tenant, attached_xml: String) -> Result<InboundRegistered, DomainError> {
-        let verification = self
-            .verification
-            .as_ref()
-            .ok_or_else(|| DomainError::Internal("Inbound signature verification is not configured".to_string()))?;
-        let verify = |what: &'static str, xml: String| async move {
-            verification
-                .verifier
-                .verify(&xml)
-                .await
-                .map_err(|e| match e {
-                    DomainError::Validation(reason) => invalid(format!("Firma invalida en {}: {}", what, reason)),
-                    other => other,
-                })
-        };
-
+    pub async fn register_verified(
+        &self,
+        tenant: &Tenant,
+        attached_xml: String,
+    ) -> Result<InboundRegistered, DomainError> {
+        let verification = self.verification.as_ref().ok_or_else(|| {
+            DomainError::internal("Inbound signature verification is not configured")
+        })?;
         let container = XmlDoc::parse(&attached_xml).map_err(invalid)?;
         if container.root() != "AttachedDocument" {
             return Err(invalid("El documento recibido no es un AttachedDocument"));
         }
-        let invoice_xml = required(&container, ATTACHED_INVOICE, "la factura embebida en el AttachedDocument")?;
-        let response_xml = required(&container, ATTACHED_RESPONSE, "el ApplicationResponse de la DIAN en el AttachedDocument")?;
+        let invoice_xml = required(
+            &container,
+            ATTACHED_INVOICE,
+            "la factura embebida en el AttachedDocument",
+        )?;
+        let response_xml = required(
+            &container,
+            ATTACHED_RESPONSE,
+            "el ApplicationResponse de la DIAN en el AttachedDocument",
+        )?;
 
-        verify("el AttachedDocument", attached_xml.clone()).await?;
-        let invoice_signature = verify("la factura", invoice_xml.clone()).await?;
-        let response_signature = verify("el ApplicationResponse", response_xml.clone()).await?;
-        if !response_signature.signer_subject.contains(&verification.dian_signer_subject) {
+        verify_signature(
+            verification.verifier.as_ref(),
+            "el AttachedDocument",
+            &attached_xml,
+        )
+        .await?;
+        let invoice_signature =
+            verify_signature(verification.verifier.as_ref(), "la factura", &invoice_xml).await?;
+        let response_signature = verify_signature(
+            verification.verifier.as_ref(),
+            "el ApplicationResponse",
+            &response_xml,
+        )
+        .await?;
+        if !response_signature
+            .signer_subject
+            .contains(&verification.dian_signer_subject)
+        {
             return Err(invalid(format!(
                 "El ApplicationResponse no esta firmado por la DIAN (firmante: {})",
                 response_signature.signer_subject
             )));
         }
 
-        let invoice = XmlDoc::parse(&invoice_xml).map_err(|e| invalid(format!("Factura embebida: {}", e)))?;
+        let invoice =
+            XmlDoc::parse(&invoice_xml).map_err(|e| invalid(format!("Factura embebida: {}", e)))?;
         if invoice.root() != "Invoice" {
             return Err(invalid("El documento embebido no es una factura (Invoice)"));
         }
-        let response = XmlDoc::parse(&response_xml).map_err(|e| invalid(format!("ApplicationResponse: {}", e)))?;
+        let response = XmlDoc::parse(&response_xml)
+            .map_err(|e| invalid(format!("ApplicationResponse: {}", e)))?;
         if response.root() != "ApplicationResponse" {
-            return Err(invalid("La respuesta embebida no es un ApplicationResponse"));
+            return Err(invalid(
+                "La respuesta embebida no es un ApplicationResponse",
+            ));
         }
 
         let invoice_id = required(&invoice, &["Invoice", "ID"], "el numero de la factura")?;
         let cufe = required(&invoice, &["Invoice", "UUID"], "el CUFE de la factura")?;
-        let sender_nit = required(&invoice, &path(SUPPLIER, "CompanyID"), "el NIT del emisor en la factura")?;
-        let sender_name = required(&invoice, &path(SUPPLIER, "RegistrationName"), "el nombre del emisor en la factura")?;
-        let receiver_nit = required(&invoice, &path(CUSTOMER, "CompanyID"), "el NIT del adquirente en la factura")?;
-        let receiver_name = invoice.text(&path(CUSTOMER, "RegistrationName")).unwrap_or_default();
+        let sender_nit = required(
+            &invoice,
+            &path(SUPPLIER, "CompanyID"),
+            "el NIT del emisor en la factura",
+        )?;
+        let sender_name = required(
+            &invoice,
+            &path(SUPPLIER, "RegistrationName"),
+            "el nombre del emisor en la factura",
+        )?;
+        let receiver_nit = required(
+            &invoice,
+            &path(CUSTOMER, "CompanyID"),
+            "el NIT del adquirente en la factura",
+        )?;
+        let receiver_name = invoice
+            .text(&path(CUSTOMER, "RegistrationName"))
+            .unwrap_or_default();
 
         let response_code = required(
             &response,
-            &["ApplicationResponse", "DocumentResponse", "Response", "ResponseCode"],
+            &[
+                "ApplicationResponse",
+                "DocumentResponse",
+                "Response",
+                "ResponseCode",
+            ],
             "el codigo de respuesta de la DIAN",
         )?;
         let validated_cufe = required(
             &response,
-            &["ApplicationResponse", "DocumentResponse", "DocumentReference", "UUID"],
+            &[
+                "ApplicationResponse",
+                "DocumentResponse",
+                "DocumentReference",
+                "UUID",
+            ],
             "el CUFE validado por la DIAN",
         )?;
         if response_code != "02" {
@@ -139,10 +215,18 @@ impl InboundService {
             )));
         }
         if !validated_cufe.eq_ignore_ascii_case(&cufe) {
-            return Err(invalid("El ApplicationResponse de la DIAN corresponde a otra factura (CUFE distinto)"));
+            return Err(invalid(
+                "El ApplicationResponse de la DIAN corresponde a otra factura (CUFE distinto)",
+            ));
         }
-        if container.text(&["AttachedDocument", "ParentDocumentID"]).as_deref() != Some(invoice_id.as_str()) {
-            return Err(invalid("El ParentDocumentID del contenedor no coincide con el numero de la factura"));
+        if container
+            .text(&["AttachedDocument", "ParentDocumentID"])
+            .as_deref()
+            != Some(invoice_id.as_str())
+        {
+            return Err(invalid(
+                "El ParentDocumentID del contenedor no coincide con el numero de la factura",
+            ));
         }
         if receiver_nit != tenant.tax_id {
             return Err(DomainError::Forbidden(format!(
@@ -151,7 +235,10 @@ impl InboundService {
             )));
         }
         let (prefix, number) = split_document_id(&invoice_id).ok_or_else(|| {
-            invalid(format!("El numero de factura '{}' no tiene un consecutivo numerico valido", invoice_id))
+            invalid(format!(
+                "El numero de factura '{}' no tiene un consecutivo numerico valido",
+                invoice_id
+            ))
         })?;
 
         let id = Uuid::new_v4();
@@ -196,10 +283,17 @@ impl InboundService {
     }
 
     /// Registra el AttachedDocument como documento recibido **no verificado**: la firma solo
-    /// se comprueba por presencia, por lo que no admite eventos RADIAN.
-    pub async fn register_unverified(&self, tenant: &Tenant, xml: String) -> Result<InboundRegistered, DomainError> {
+    /// se comprueba por presencia, por lo que queda en un estado distinto de aceptado y no
+    /// admite eventos RADIAN.
+    pub async fn register_unverified(
+        &self,
+        tenant: &Tenant,
+        xml: String,
+    ) -> Result<InboundRegistered, DomainError> {
         if !xml.contains("<ds:Signature") && !xml.contains("<Signature") {
-            return Err(invalid("El AttachedDocument XML no esta firmado digitalmente"));
+            return Err(invalid(
+                "El AttachedDocument XML no esta firmado digitalmente",
+            ));
         }
         if tag_content(&xml, "ResponseCode").as_deref() != Some("02") {
             return Err(invalid(
@@ -208,7 +302,12 @@ impl InboundService {
         }
 
         let party = |section: &str, tag: &str| {
-            tag_in_section(&xml, &format!("<cac:{}>", section), &format!("</cac:{}>", section), tag)
+            tag_in_section(
+                &xml,
+                &format!("<cac:{}>", section),
+                &format!("</cac:{}>", section),
+                tag,
+            )
         };
         let sender_nit = party("SenderParty", "CompanyID")
             .ok_or_else(|| invalid("No se encontro el NIT del emisor en el AttachedDocument"))?;
@@ -260,7 +359,7 @@ impl InboundService {
                     "receiver_name": receiver_name
                 }),
                 signed_xml: xml,
-                status: DocumentStatus::DianAccepted,
+                status: DocumentStatus::ReceivedUnverified,
             })
             .await?;
         if !inserted {
@@ -296,14 +395,24 @@ mod tests {
         let service = InboundService::new(store.clone(), None);
         let xml = attached_document("800111222", &tenant.tax_id, "FEV-7");
 
-        let registered = service.register_unverified(&tenant, xml.clone()).await.unwrap();
+        let registered = service
+            .register_unverified(&tenant, xml.clone())
+            .await
+            .unwrap();
         let doc = store.document(registered.document_id).unwrap();
         assert_eq!(doc.issuer_nit, "800111222");
         assert_eq!(doc.payload["signature_verified"], false);
+        assert_eq!(doc.status, DocumentStatus::ReceivedUnverified);
 
-        assert!(matches!(service.register_unverified(&tenant, xml).await, Err(DomainError::Conflict(_))));
+        assert!(matches!(
+            service.register_unverified(&tenant, xml).await,
+            Err(DomainError::Conflict(_))
+        ));
         let other_supplier = attached_document("811222333", &tenant.tax_id, "FEV-7");
-        assert!(service.register_unverified(&tenant, other_supplier).await.is_ok());
+        assert!(service
+            .register_unverified(&tenant, other_supplier)
+            .await
+            .is_ok());
     }
 
     #[tokio::test]
@@ -311,11 +420,18 @@ mod tests {
         let (store, tenant) = store_with_tenant();
         let service = InboundService::new(store, None);
         assert!(matches!(
-            service.register_unverified(&tenant, attached_document("8001", "999999999", "FEV-7")).await,
+            service
+                .register_unverified(&tenant, attached_document("8001", "999999999", "FEV-7"))
+                .await,
             Err(DomainError::Forbidden(_))
         ));
         assert!(matches!(
-            service.register_unverified(&tenant, attached_document("8001", &tenant.tax_id, "FEV-ABC")).await,
+            service
+                .register_unverified(
+                    &tenant,
+                    attached_document("8001", &tenant.tax_id, "FEV-ABC")
+                )
+                .await,
             Err(DomainError::Validation(_))
         ));
     }
@@ -335,19 +451,32 @@ mod verified_tests {
     const SUPPLIER_NIT: &str = "800111222";
 
     fn fixture(name: &str) -> String {
-        format!("{}/../crypto-signer/tests/fixtures/{}", env!("CARGO_MANIFEST_DIR"), name)
+        format!(
+            "{}/../crypto-signer/tests/fixtures/{}",
+            env!("CARGO_MANIFEST_DIR"),
+            name
+        )
     }
 
     fn provider(name: &str) -> LocalCertificateProvider {
-        let read = |suffix: &str| std::fs::read_to_string(fixture(&format!("{}_{}.pem", name, suffix))).unwrap();
+        let read = |suffix: &str| {
+            std::fs::read_to_string(fixture(&format!("{}_{}.pem", name, suffix))).unwrap()
+        };
         LocalCertificateProvider::from_pem(read("cert"), read("key")).unwrap()
     }
 
     fn xmlsec1_available() -> bool {
-        if std::process::Command::new("xmlsec1").arg("--version").output().is_ok() {
+        if std::process::Command::new("xmlsec1")
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
             return true;
         }
-        assert!(std::env::var_os("CI").is_none(), "xmlsec1 is required in CI");
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "xmlsec1 is required in CI"
+        );
         eprintln!("xmlsec1 not installed: skipping verified inbound tests");
         false
     }
@@ -392,23 +521,47 @@ mod verified_tests {
     async fn attached_document(s: Scenario) -> String {
         let payload = supplier_invoice(&s.customer_nit);
         let (invoice, cufe) = ubl_engine::generate_invoice_xml(&payload, "tk").unwrap();
-        let mut signed_invoice = sign_document(&invoice, &provider(s.invoice_signer), "local").await.unwrap();
+        let mut signed_invoice = sign_document(&invoice, &provider(s.invoice_signer), "local")
+            .await
+            .unwrap();
         if s.tamper_invoice {
             signed_invoice = signed_invoice.replace("119000.00", "1190.00");
         }
         let (response, _) = ubl_engine::generate_application_response_xml(
-            "RESP-1", "2026-10-23", "10:50:00-05:00", "800197268", "DIAN", "31", SUPPLIER_NIT,
-            "Proveedor SAS", "31", s.response_code, "Documento validado por la DIAN", "FEV7",
-            s.response_cufe.as_deref().unwrap_or(&cufe), "pin", "2",
+            "RESP-1",
+            "2026-10-23",
+            "10:50:00-05:00",
+            "800197268",
+            "DIAN",
+            "31",
+            SUPPLIER_NIT,
+            "Proveedor SAS",
+            "31",
+            s.response_code,
+            "Documento validado por la DIAN",
+            "FEV7",
+            s.response_cufe.as_deref().unwrap_or(&cufe),
+            "pin",
+            "2",
         )
         .unwrap();
-        let signed_response = sign_document(&response, &provider(s.response_signer), "local").await.unwrap();
+        let signed_response = sign_document(&response, &provider(s.response_signer), "local")
+            .await
+            .unwrap();
         let container = ubl_engine::generate_attached_document_xml(
-            &payload, "ATT-1", "2026-10-23", "11:00:00-05:00", &cufe, &signed_invoice, &signed_response,
+            &payload,
+            "ATT-1",
+            "2026-10-23",
+            "11:00:00-05:00",
+            &cufe,
+            &signed_invoice,
+            &signed_response,
         )
         .unwrap();
         if s.sign_container {
-            sign_document(&container, &provider("test"), "local").await.unwrap()
+            sign_document(&container, &provider("test"), "local")
+                .await
+                .unwrap()
         } else {
             container.replace("<!-- PLACEHOLDER_FOR_SIGNATURE -->", "")
         }
@@ -426,7 +579,10 @@ mod verified_tests {
 
     async fn rejection(s: Scenario) -> DomainError {
         let (store, tenant) = store_with_tenant();
-        service(store).register_verified(&tenant, attached_document(s).await).await.unwrap_err()
+        service(store)
+            .register_verified(&tenant, attached_document(s).await)
+            .await
+            .unwrap_err()
     }
 
     #[tokio::test]
@@ -446,7 +602,10 @@ mod verified_tests {
         assert_eq!((doc.prefix.as_str(), doc.document_number), ("FEV", 7));
         assert_eq!(doc.payload["signature_verified"], true);
         assert_eq!(doc.payload["payable_amount"], "119000.00");
-        assert!(doc.payload["dian_signer"].as_str().unwrap().contains("800197268"));
+        assert!(doc.payload["dian_signer"]
+            .as_str()
+            .unwrap()
+            .contains("800197268"));
     }
 
     #[tokio::test]
@@ -455,19 +614,74 @@ mod verified_tests {
             return;
         }
         let cases: Vec<(&str, Scenario)> = vec![
-            ("response not signed by the DIAN", Scenario { response_signer: "test", ..Default::default() }),
-            ("response signed by an untrusted CA", Scenario { response_signer: "untrusted", ..Default::default() }),
-            ("invoice signed by an untrusted CA", Scenario { invoice_signer: "untrusted", ..Default::default() }),
-            ("invoice altered after signing", Scenario { tamper_invoice: true, ..Default::default() }),
-            ("DIAN rejected the invoice", Scenario { response_code: "04", ..Default::default() }),
-            ("response for another invoice", Scenario { response_cufe: Some("ab".repeat(48)), ..Default::default() }),
-            ("unsigned container", Scenario { sign_container: false, ..Default::default() }),
+            (
+                "response not signed by the DIAN",
+                Scenario {
+                    response_signer: "test",
+                    ..Default::default()
+                },
+            ),
+            (
+                "response signed by an untrusted CA",
+                Scenario {
+                    response_signer: "untrusted",
+                    ..Default::default()
+                },
+            ),
+            (
+                "invoice signed by an untrusted CA",
+                Scenario {
+                    invoice_signer: "untrusted",
+                    ..Default::default()
+                },
+            ),
+            (
+                "invoice altered after signing",
+                Scenario {
+                    tamper_invoice: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                "DIAN rejected the invoice",
+                Scenario {
+                    response_code: "04",
+                    ..Default::default()
+                },
+            ),
+            (
+                "response for another invoice",
+                Scenario {
+                    response_cufe: Some("ab".repeat(48)),
+                    ..Default::default()
+                },
+            ),
+            (
+                "unsigned container",
+                Scenario {
+                    sign_container: false,
+                    ..Default::default()
+                },
+            ),
         ];
         for (name, scenario) in cases {
             let error = rejection(scenario).await;
-            assert!(matches!(error, DomainError::Validation(_)), "{}: {:?}", name, error);
+            assert!(
+                matches!(error, DomainError::Validation(_)),
+                "{}: {:?}",
+                name,
+                error
+            );
         }
-        let other_customer = rejection(Scenario { customer_nit: "811000111".into(), ..Default::default() }).await;
-        assert!(matches!(other_customer, DomainError::Forbidden(_)), "{:?}", other_customer);
+        let other_customer = rejection(Scenario {
+            customer_nit: "811000111".into(),
+            ..Default::default()
+        })
+        .await;
+        assert!(
+            matches!(other_customer, DomainError::Forbidden(_)),
+            "{:?}",
+            other_customer
+        );
     }
 }

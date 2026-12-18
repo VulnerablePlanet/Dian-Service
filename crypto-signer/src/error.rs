@@ -23,13 +23,23 @@ pub enum CryptoError {
 
 impl From<CryptoError> for core_domain::ports::DomainError {
     fn from(err: CryptoError) -> Self {
-        match err {
-            CryptoError::C14n(msg) => core_domain::ports::DomainError::Crypto(format!("C14n: {}", msg)),
-            CryptoError::Vault(msg) => core_domain::ports::DomainError::Crypto(format!("Vault: {}", msg)),
-            CryptoError::Provider(msg) => core_domain::ports::DomainError::Crypto(format!("Provider: {}", msg)),
-            CryptoError::Signing(msg) => core_domain::ports::DomainError::Crypto(format!("Signing: {}", msg)),
-            CryptoError::Xml(msg) => core_domain::ports::DomainError::Crypto(format!("Xml: {}", msg)),
-            CryptoError::Serde(e) => core_domain::ports::DomainError::Internal(format!("Serde: {}", e)),
+        let message = err.to_string();
+        if matches!(&err, CryptoError::Serde(_)) {
+            core_domain::ports::DomainError::internal_from(format!("Serde: {}", message), err)
+        } else {
+            core_domain::ports::DomainError::crypto_from(message, err)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conversion_preserves_the_typed_source() {
+        let error: core_domain::ports::DomainError = CryptoError::Provider("offline".into()).into();
+        let source = std::error::Error::source(&error).expect("typed source retained");
+        assert!(source.downcast_ref::<CryptoError>().is_some());
     }
 }

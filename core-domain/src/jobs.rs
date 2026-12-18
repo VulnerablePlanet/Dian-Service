@@ -66,7 +66,12 @@ impl NewJob {
         }
     }
 
-    pub fn poll_status(document_id: Uuid, zip_key: &str, max_attempts: i32, run_at: DateTime<Utc>) -> Self {
+    pub fn poll_status(
+        document_id: Uuid,
+        zip_key: &str,
+        max_attempts: i32,
+        run_at: DateTime<Utc>,
+    ) -> Self {
         Self {
             id: Uuid::new_v4(),
             kind: JobKind::PollStatus,

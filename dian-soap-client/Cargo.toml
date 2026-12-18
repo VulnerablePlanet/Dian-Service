@@ -1,7 +1,9 @@
 [package]
 name = "dian-soap-client"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
 core-domain = { path = "../core-domain" }
@@ -13,6 +15,10 @@ chrono = { workspace = true }
 zip = { workspace = true }
 async-trait = { workspace = true }
 uuid = { workspace = true }
+quick-xml = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true }
+
+[lints]
+workspace = true

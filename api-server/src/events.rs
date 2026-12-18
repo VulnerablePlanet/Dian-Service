@@ -17,11 +17,13 @@ const MAX_INBOUND_XML_BYTES: u64 = 10 * 1024 * 1024;
 const MAX_INBOUND_ZIP_ENTRIES: usize = 20;
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct InboundInvoicePayload {
     pub zip_content: String, // Base64
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct EventRequest {
     pub event_code: String,
     pub software_pin: String,
@@ -39,13 +41,15 @@ pub async fn receive_inbound_invoice(
     Extension(tenant): Extension<Tenant>,
     Json(payload): Json<InboundInvoicePayload>,
 ) -> Result<Json<Value>, ApiError> {
-    let zip_bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &payload.zip_content)
-        .map_err(|e| validation(format!("Contenido ZIP Base64 invalido: {}", e)))?;
-
+    let zip_bytes = base64::Engine::decode(
+        &base64::engine::general_purpose::STANDARD,
+        &payload.zip_content,
+    )
+    .map_err(|e| validation(format!("Contenido ZIP Base64 invalido: {}", e)))?;
     // Con verificación configurada se exige siempre; el registro sin verificar es solo para
     // ambientes de prueba y deja el documento inhabilitado para eventos RADIAN.
     if state.inbound.can_verify() {
-        let xml = extract_first_xml(&zip_bytes)?;
+        let xml = extract_first_xml_async(zip_bytes).await?;
         let registered = state.inbound.register_verified(&tenant, xml).await?;
         return Ok(Json(json!({
             "document_id": registered.document_id,
@@ -63,7 +67,7 @@ pub async fn receive_inbound_invoice(
         ));
     }
 
-    let xml = extract_first_xml(&zip_bytes)?;
+    let xml = extract_first_xml_async(zip_bytes).await?;
     let registered = state.inbound.register_unverified(&tenant, xml).await?;
 
     Ok(Json(json!({
@@ -95,7 +99,17 @@ pub async fn register_document_event(
             },
         )
         .await?;
-    Ok(Json(serde_json::to_value(outcome).map_err(|e| DomainError::Internal(e.to_string()))?))
+    Ok(Json(serde_json::to_value(outcome).map_err(|e| {
+        DomainError::internal_from(e.to_string(), e)
+    })?))
+}
+
+async fn extract_first_xml_async(zip_bytes: Vec<u8>) -> Result<String, ApiError> {
+    tokio::task::spawn_blocking(move || extract_first_xml(&zip_bytes))
+        .await
+        .map_err(|e| {
+            ApiError::Domain(DomainError::internal_from("ZIP extraction task failed", e))
+        })?
 }
 
 /// Devuelve el primer `.xml` del ZIP, limitando el tamaño descomprimido y el número de
@@ -115,9 +129,13 @@ fn extract_first_xml(zip_bytes: &[u8]) -> Result<String, ApiError> {
     }
 
     for i in 0..archive.len() {
-        let file = archive.by_index(i)
+        let file = archive
+            .by_index(i)
             .map_err(|e| validation(format!("Error leyendo elemento en ZIP: {}", e)))?;
-        let is_xml = file.name().map(|name| name.ends_with(".xml")).unwrap_or(false);
+        let is_xml = file
+            .name()
+            .map(|name| name.ends_with(".xml"))
+            .unwrap_or(false);
         if !is_xml {
             continue;
         }
@@ -132,8 +150,8 @@ fn extract_first_xml(zip_bytes: &[u8]) -> Result<String, ApiError> {
         if raw.len() as u64 > MAX_INBOUND_XML_BYTES {
             return Err(xml_too_large());
         }
-        let xml = String::from_utf8(raw)
-            .map_err(|_| validation("El XML del ZIP no es UTF-8 valido"))?;
+        let xml =
+            String::from_utf8(raw).map_err(|_| validation("El XML del ZIP no es UTF-8 valido"))?;
         if xml.trim().is_empty() {
             break;
         }
@@ -150,7 +168,6 @@ fn xml_too_large() -> ApiError {
     ))
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,7 +178,8 @@ mod tests {
         let mut buf = Vec::new();
         {
             let mut zip = zip::ZipWriter::new(std::io::Cursor::new(&mut buf));
-            let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            let options =
+                SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
             for (name, content) in entries {
                 zip.start_file(*name, options).unwrap();
                 zip.write_all(content).unwrap();
@@ -181,7 +199,10 @@ mod tests {
     fn rejects_zip_bomb() {
         let huge = vec![b' '; (MAX_INBOUND_XML_BYTES + 1024) as usize];
         let zip = zip_with(&[("bomb.xml", &huge)]);
-        assert!(zip.len() < 100 * 1024, "the bomb must be small once compressed");
+        assert!(
+            zip.len() < 100 * 1024,
+            "the bomb must be small once compressed"
+        );
         let err = extract_first_xml(&zip).unwrap_err();
         assert!(err.to_string().contains("excede"));
     }
@@ -189,8 +210,11 @@ mod tests {
     #[test]
     fn rejects_zip_without_xml_or_with_too_many_entries() {
         assert!(extract_first_xml(&zip_with(&[("a.txt", b"x")])).is_err());
-        let names: Vec<String> = (0..=MAX_INBOUND_ZIP_ENTRIES).map(|i| format!("f{}.txt", i)).collect();
-        let entries: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), b"x" as &[u8])).collect();
+        let names: Vec<String> = (0..=MAX_INBOUND_ZIP_ENTRIES)
+            .map(|i| format!("f{}.txt", i))
+            .collect();
+        let entries: Vec<(&str, &[u8])> =
+            names.iter().map(|n| (n.as_str(), b"x" as &[u8])).collect();
         assert!(extract_first_xml(&zip_with(&entries)).is_err());
     }
 }

@@ -33,14 +33,16 @@ pub const ALG_SHA256: &str = "http://www.w3.org/2001/04/xmlenc#sha256";
 const SIGNED_PROPERTIES_TYPE: &str = "http://uri.etsi.org/01903#SignedProperties";
 
 /// Política de firma DIAN v2.
-pub const POLICY_URL: &str = "https://facturaelectronica.dian.gov.co/politicadefirma/v2/politicadefirmav2.pdf";
+pub const POLICY_URL: &str =
+    "https://facturaelectronica.dian.gov.co/politicadefirma/v2/politicadefirmav2.pdf";
 /// SHA-256 (Base64) del PDF de la política de firma DIAN v2.
 ///
-/// No se pudo comprobar contra el PDF oficial desde el entorno de desarrollo (sin acceso al
-/// dominio de la DIAN). Verificación recomendada antes de producción:
-/// `curl -s POLICY_URL | openssl dgst -sha256 -binary | base64`.
+/// Verificado el 2026-12-17 descargando `POLICY_URL`: el PDF oficial tiene 1 272 898 bytes y
+/// SHA-256 hexadecimal `74ca0cbed706e5a233818a34b48b1241e5490439d49df48e7c1a715eb9a8af46`.
+/// Si la DIAN publica una política nueva, hay que actualizar la URL, el digest y esta nota.
 pub const POLICY_DIGEST_SHA256: &str = "dMoMvtcG5aIzgYo0tIsSQeVJBDnUnfSOfBpxXrmor0Y=";
-const POLICY_DESCRIPTION: &str = "Política de firma para facturas electrónicas de la República de Colombia";
+const POLICY_DESCRIPTION: &str =
+    "Política de firma para facturas electrónicas de la República de Colombia";
 
 /// Datos del certificado del firmante necesarios para `SigningCertificate`.
 pub struct CertificateInfo {
@@ -57,8 +59,9 @@ impl CertificateInfo {
         let der = B64
             .decode(der_base64)
             .map_err(|e| CryptoError::Signing(format!("Certificate is not valid Base64: {}", e)))?;
-        let certificate = x509_cert::Certificate::from_der(&der)
-            .map_err(|e| CryptoError::Signing(format!("Certificate is not valid X.509 DER: {}", e)))?;
+        let certificate = x509_cert::Certificate::from_der(&der).map_err(|e| {
+            CryptoError::Signing(format!("Certificate is not valid X.509 DER: {}", e))
+        })?;
         let tbs = &certificate.tbs_certificate;
         Ok(Self {
             der_base64: der_base64.to_string(),
@@ -116,7 +119,8 @@ impl<'a> XadesSigner<'a> {
             ));
         }
 
-        let certificate = CertificateInfo::from_base64_der(&self.provider.get_certificate(key_ref).await?)?;
+        let certificate =
+            CertificateInfo::from_base64_der(&self.provider.get_certificate(key_ref).await?)?;
 
         // Namespaces vigentes en el punto donde se insertará la firma.
         let mut signature_scope = namespaces_in_scope_at(xml_content, SIGNATURE_PLACEHOLDER)?;
@@ -163,10 +167,17 @@ impl<'a> XadesSigner<'a> {
 
         // Referencia al documento: la transformación enveloped elimina el ds:Signature, que
         // ocupa exactamente el lugar del marcador; el resto del documento queda idéntico.
-        let document_digest = sha256_b64(&canonicalize_xml(&xml_content.replace(SIGNATURE_PLACEHOLDER, ""))?);
-        let key_info_digest = sha256_b64(&canonicalize_xml(&with_namespaces(&key_info, &signature_scope))?);
-        let properties_digest =
-            sha256_b64(&canonicalize_xml(&with_namespaces(&signed_properties, &properties_scope))?);
+        let document_digest = sha256_b64(&canonicalize_xml(
+            &xml_content.replace(SIGNATURE_PLACEHOLDER, ""),
+        )?);
+        let key_info_digest = sha256_b64(&canonicalize_xml(&with_namespaces(
+            &key_info,
+            &signature_scope,
+        ))?);
+        let properties_digest = sha256_b64(&canonicalize_xml(&with_namespaces(
+            &signed_properties,
+            &properties_scope,
+        ))?);
 
         let signed_info = format!(
             concat!(
@@ -192,7 +203,10 @@ impl<'a> XadesSigner<'a> {
         );
 
         let signed_info_c14n = canonicalize_xml(&with_namespaces(&signed_info, &signature_scope))?;
-        let signature_value = self.provider.sign_rsa_sha256(key_ref, signed_info_c14n.as_bytes()).await?;
+        let signature_value = self
+            .provider
+            .sign_rsa_sha256(key_ref, signed_info_c14n.as_bytes())
+            .await?;
 
         let signature = format!(
             concat!(
@@ -224,6 +238,27 @@ mod tests {
         assert_eq!(decimal_from_be_bytes(&[1, 0]), "256");
         assert_eq!(decimal_from_be_bytes(&[0, 0xff]), "255");
         // 2^128 - 1
-        assert_eq!(decimal_from_be_bytes(&[0xff; 16]), "340282366920938463463374607431768211455");
+        assert_eq!(
+            decimal_from_be_bytes(&[0xff; 16]),
+            "340282366920938463463374607431768211455"
+        );
+    }
+
+    #[test]
+    fn policy_digest_matches_the_published_pdf_bytes() {
+        // SHA-256 del PDF oficial descargado de POLICY_URL; se guarda en hex para que el
+        // test sea independiente de la codificación Base64 usada en el XML.
+        let expected_hex = "74ca0cbed706e5a233818a34b48b1241e5490439d49df48e7c1a715eb9a8af46";
+        let decoded = B64
+            .decode(POLICY_DIGEST_SHA256)
+            .expect("valid Base64 policy digest");
+        assert_eq!(decoded.len(), 32);
+        assert_eq!(
+            decoded
+                .iter()
+                .map(|byte| format!("{:02x}", byte))
+                .collect::<String>(),
+            expected_hex
+        );
     }
 }

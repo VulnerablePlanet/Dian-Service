@@ -253,7 +253,7 @@ Para registrar las facturas que te emiten tus proveedores y habilitar el RADIAN,
 }
 ```
 
-> **Requiere `INBOUND_TRUSTED_CA_PEM`.** Sin bundle de CAs configurado el endpoint responde `501 Not Implemented` (o, solo en pruebas con `INBOUND_ALLOW_UNVERIFIED_SIGNATURES=true`, registra el documento como **no verificado**, sin derecho a eventos RADIAN).
+> **Requiere `INBOUND_TRUSTED_CA_PEM`.** Sin bundle de CAs configurado el endpoint responde `501 Not Implemented` (o, solo en pruebas con `INBOUND_ALLOW_UNVERIFIED_SIGNATURES=true`, registra el documento como **no verificado**, con estado `received_unverified` y sin derecho a eventos RADIAN).
 
 *   **Qué hace Dian_Service internamente (verificación configurada):**
     1.  Descomprime el ZIP en memoria, con un límite de 10 MiB descomprimidos y 20 entradas.

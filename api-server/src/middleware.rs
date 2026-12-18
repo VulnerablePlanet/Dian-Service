@@ -18,7 +18,9 @@ pub async fn auth_middleware(
         .and_then(|value| value.to_str().ok())
         .ok_or_else(|| ApiError::Unauthorized("Missing Authorization header".to_string()))?
         .strip_prefix("Bearer ")
-        .ok_or_else(|| ApiError::Unauthorized("Invalid Authorization scheme. Use Bearer".to_string()))?
+        .ok_or_else(|| {
+            ApiError::Unauthorized("Invalid Authorization scheme. Use Bearer".to_string())
+        })?
         .trim()
         .to_string();
 
@@ -36,8 +38,9 @@ pub async fn auth_middleware(
 /// Las respuestas de la API contienen datos tributarios: ningún intermediario debe guardarlas.
 pub async fn no_store(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
-    response
-        .headers_mut()
-        .insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    response.headers_mut().insert(
+        axum::http::header::CACHE_CONTROL,
+        axum::http::HeaderValue::from_static("no-store"),
+    );
     response
 }

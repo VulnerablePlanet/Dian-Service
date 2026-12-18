@@ -21,11 +21,12 @@ pub fn compress_xml_to_zip(
         let cursor = Cursor::new(&mut buf);
         let mut zip = ZipWriter::new(cursor);
 
-        let options = SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated);
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
-        zip.start_file(&xml_filename, options)
-            .map_err(|e| UblError::Formatting(format!("Failed to start ZIP file element: {}", e)))?;
+        zip.start_file(&xml_filename, options).map_err(|e| {
+            UblError::Formatting(format!("Failed to start ZIP file element: {}", e))
+        })?;
 
         zip.write_all(xml_content.as_bytes())
             .map_err(|e| UblError::Formatting(format!("Failed to write XML into ZIP: {}", e)))?;

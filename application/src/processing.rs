@@ -3,7 +3,9 @@
 use crate::resilience::{backoff_with_jitter, Breakers};
 use chrono::Utc;
 use core_domain::jobs::{Job, NewJob};
-use core_domain::models::{DianEvent, Document, DocumentStatus, DocumentType, EventStatus, JobKind};
+use core_domain::models::{
+    DianEvent, Document, DocumentStatus, DocumentType, EventStatus, JobKind,
+};
 use core_domain::ports::{
     CryptoSigner, DianResponse, DianSoapClient, DocumentRepository, DomainError, JobOutcome,
     JobRepository, Transition,
@@ -68,7 +70,11 @@ fn test_set_id(document: &Document) -> Option<String> {
         .map(str::to_string)
 }
 
-fn response_event(document_id: uuid::Uuid, status: EventStatus, response: DianResponse) -> DianEvent {
+fn response_event(
+    document_id: uuid::Uuid,
+    status: EventStatus,
+    response: DianResponse,
+) -> DianEvent {
     DianEvent {
         soap_trace_id: response.soap_trace_id,
         xml_response: response.xml_response,
@@ -82,7 +88,8 @@ fn payload_with_number<T: serde::de::DeserializeOwned>(document: &Document) -> R
     let mut payload = document.payload.clone();
     payload["prefix"] = serde_json::json!(document.prefix);
     payload["number"] = serde_json::json!(document.document_number);
-    serde_json::from_value(payload).map_err(|e| format!("Invalid {} payload JSON: {}", document.document_type, e))
+    serde_json::from_value(payload)
+        .map_err(|e| format!("Invalid {} payload JSON: {}", document.document_type, e))
 }
 
 impl DocumentProcessor {
@@ -130,12 +137,22 @@ impl DocumentProcessor {
         Ok(())
     }
 
-    async fn fail(&self, job: &Job, document: &Document, reason: String) -> Result<(), DomainError> {
+    async fn fail(
+        &self,
+        job: &Job,
+        document: &Document,
+        reason: String,
+    ) -> Result<(), DomainError> {
         warn!(document_id = %document.id, %reason, "processing failed");
         self.transition(
             job,
             Transition::new(document.id, DocumentStatus::ProcessingFailed)
-                .with_event(DianEvent::new(document.id, EventStatus::Error, "PROCESSING_FAILED", reason))
+                .with_event(DianEvent::new(
+                    document.id,
+                    EventStatus::Error,
+                    "PROCESSING_FAILED",
+                    reason,
+                ))
                 .with_job(JobOutcome::Complete(job.id)),
         )
         .await
@@ -157,7 +174,8 @@ impl DocumentProcessor {
         let is_hab = is_habilitacion(&document);
         let breaker = self.breakers.for_environment(is_hab);
         if !breaker.can_execute().await {
-            let run_at = Utc::now() + chrono::Duration::from_std(breaker.cooldown()).unwrap_or_default();
+            let run_at =
+                Utc::now() + chrono::Duration::from_std(breaker.cooldown()).unwrap_or_default();
             return self.jobs.release(job.id, run_at).await;
         }
 
@@ -169,7 +187,11 @@ impl DocumentProcessor {
         // Si un intento anterior pudo haber llegado a la DIAN (p. ej. timeout tras el envío),
         // se consulta el estado antes de reenviar para no duplicar la transmisión.
         if job.attempts > 1 && test_set_id(&document).is_none() {
-            if let Ok(status) = self.soap.get_status(document.tenant_id, &artifacts.cufe, is_hab).await {
+            if let Ok(status) = self
+                .soap
+                .get_status(document.tenant_id, &artifacts.cufe, is_hab)
+                .await
+            {
                 if ACCEPTED_CODES.contains(&status.status_code.as_str()) {
                     breaker.record_success().await;
                     info!(document_id = %document.id, "already accepted by DIAN; not resending");
@@ -177,7 +199,11 @@ impl DocumentProcessor {
                         .transition(
                             &job,
                             Transition::new(document.id, DocumentStatus::DianAccepted)
-                                .with_event(response_event(document.id, EventStatus::Accepted, status))
+                                .with_event(response_event(
+                                    document.id,
+                                    EventStatus::Accepted,
+                                    status,
+                                ))
                                 .with_job(JobOutcome::Complete(job.id)),
                         )
                         .await;
@@ -185,25 +211,51 @@ impl DocumentProcessor {
             }
         }
 
-        let zip = match ubl_engine::packaging::compress_xml_to_zip(
-            &artifacts.signed_xml,
-            &artifacts.issuer_nit,
-            &document.prefix,
-            document.document_number,
-        ) {
-            Ok((bytes, _)) => bytes,
-            Err(e) => return self.fail(&job, &document, format!("ZIP compression failed: {}", e)).await,
+        let zip_xml = artifacts.signed_xml.clone();
+        let zip_nit = artifacts.issuer_nit.clone();
+        let zip_prefix = document.prefix.clone();
+        let zip_number = document.document_number;
+        let zip = match tokio::task::spawn_blocking(move || {
+            ubl_engine::packaging::compress_xml_to_zip(&zip_xml, &zip_nit, &zip_prefix, zip_number)
+        })
+        .await
+        {
+            Ok(Ok((bytes, _))) => bytes,
+            Ok(Err(e)) => {
+                return self
+                    .fail(&job, &document, format!("ZIP compression failed: {}", e))
+                    .await
+            }
+            Err(e) => {
+                return self
+                    .fail(
+                        &job,
+                        &document,
+                        format!("ZIP compression task failed: {}", e),
+                    )
+                    .await
+            }
         };
 
         if let Some(test_set_id) = test_set_id(&document) {
-            return match self.soap.send_test_set_async(document.tenant_id, &zip, &test_set_id, is_hab).await {
+            return match self
+                .soap
+                .send_test_set_async(document.tenant_id, &zip, &test_set_id, is_hab)
+                .await
+            {
                 Ok(zip_key) => {
                     breaker.record_success().await;
                     let first_poll = Utc::now()
-                        + chrono::Duration::from_std(self.config.poll_initial_delay).unwrap_or_default();
+                        + chrono::Duration::from_std(self.config.poll_initial_delay)
+                            .unwrap_or_default();
                     let event = DianEvent {
                         soap_trace_id: Some(zip_key.clone()),
-                        ..DianEvent::new(document.id, EventStatus::Sent, "SENT_ASYNC", "Enviado asincronamente para habilitacion")
+                        ..DianEvent::new(
+                            document.id,
+                            EventStatus::Sent,
+                            "SENT_ASYNC",
+                            "Enviado asincronamente para habilitacion",
+                        )
                     };
                     self.transition(
                         &job,
@@ -223,10 +275,24 @@ impl DocumentProcessor {
             };
         }
 
-        match self.soap.send_bill_sync(document.tenant_id, &zip, is_hab).await {
+        match self
+            .soap
+            .send_bill_sync(document.tenant_id, &zip, is_hab)
+            .await
+        {
             Ok(response) => {
                 breaker.record_success().await;
                 let accepted = ACCEPTED_CODES.contains(&response.status_code.as_str());
+                let rejected = response.status_code == REJECTED_CODE;
+                if !accepted && !rejected {
+                    let reason = format!(
+                        "Unexpected DIAN status code '{}' ({}); the document will be retried",
+                        response.status_code, response.message
+                    );
+                    return self
+                        .transmission_failed(&job, &document, DomainError::soap(reason))
+                        .await;
+                }
                 let (status, event_status) = if accepted {
                     (DocumentStatus::DianAccepted, EventStatus::Accepted)
                 } else {
@@ -241,8 +307,12 @@ impl DocumentProcessor {
                 )
                 .await?;
                 if accepted && document.document_type == DocumentType::Invoice {
-                    self.attached_document(&document, &artifacts, response_xml.as_deref().unwrap_or_default())
-                        .await;
+                    self.attached_document(
+                        &document,
+                        &artifacts,
+                        response_xml.as_deref().unwrap_or_default(),
+                    )
+                    .await;
                 }
                 Ok(())
             }
@@ -250,11 +320,24 @@ impl DocumentProcessor {
         }
     }
 
-    async fn transmission_failed(&self, job: &Job, document: &Document, error: DomainError) -> Result<(), DomainError> {
-        self.breakers.for_environment(is_habilitacion(document)).record_failure().await;
+    async fn transmission_failed(
+        &self,
+        job: &Job,
+        document: &Document,
+        error: DomainError,
+    ) -> Result<(), DomainError> {
+        self.breakers
+            .for_environment(is_habilitacion(document))
+            .record_failure()
+            .await;
         let message = error.to_string();
         warn!(document_id = %document.id, attempt = job.attempts, error = %message, "transmission failed");
-        let event = DianEvent::new(document.id, EventStatus::Error, "HTTP_ERROR", message.clone());
+        let event = DianEvent::new(
+            document.id,
+            EventStatus::Error,
+            "HTTP_ERROR",
+            message.clone(),
+        );
 
         if job.is_last_attempt() {
             return self
@@ -278,10 +361,16 @@ impl DocumentProcessor {
                 payload_with_number::<InvoicePayload>(document)?.company_nit
             }
             DocumentType::Payroll => payload_with_number::<PayrollPayload>(document)?.employer_nit,
-            DocumentType::SupportDocument => payload_with_number::<SupportDocumentPayload>(document)?.buyer_nit,
+            DocumentType::SupportDocument => {
+                payload_with_number::<SupportDocumentPayload>(document)?.buyer_nit
+            }
         };
 
-        if let Some(signed_xml) = document.signed_xml.clone().filter(|_| !document.cufe_cude.is_empty()) {
+        if let Some(signed_xml) = document
+            .signed_xml
+            .clone()
+            .filter(|_| !document.cufe_cude.is_empty())
+        {
             return Ok(Artifacts {
                 signed_xml,
                 cufe: document.cufe_cude.clone(),
@@ -319,16 +408,24 @@ impl DocumentProcessor {
                 ubl_engine::generate_invoice_xml(&payload_with_number(document)?, "")
                     .map_err(|e| format!("Note generation failed: {}", e))
             }
-            DocumentType::Payroll => ubl_engine::generate_payroll_xml(&payload_with_number(document)?)
-                .map_err(|e| format!("Payroll generation failed: {}", e)),
-            DocumentType::SupportDocument => ubl_engine::generate_support_document_xml(&payload_with_number(document)?)
-                .map_err(|e| format!("Support document generation failed: {}", e)),
+            DocumentType::Payroll => {
+                ubl_engine::generate_payroll_xml(&payload_with_number(document)?)
+                    .map_err(|e| format!("Payroll generation failed: {}", e))
+            }
+            DocumentType::SupportDocument => {
+                ubl_engine::generate_support_document_xml(&payload_with_number(document)?)
+                    .map_err(|e| format!("Support document generation failed: {}", e))
+            }
         }
     }
 
     /// Clave técnica de la resolución con la que se numeró el documento. Los documentos
     /// anteriores a la migración no tienen resolución asociada: usan la del payload.
-    async fn technical_key(&self, document: &Document, payload: &InvoicePayload) -> Result<String, String> {
+    async fn technical_key(
+        &self,
+        document: &Document,
+        payload: &InvoicePayload,
+    ) -> Result<String, String> {
         if let Some(range_id) = document.numbering_range_id {
             return self
                 .documents
@@ -346,7 +443,12 @@ impl DocumentProcessor {
 
     /// Genera y firma el AttachedDocument. La entrega al adquirente aún no está implementada:
     /// por ahora solo se valida que el contenedor se pueda construir.
-    async fn attached_document(&self, document: &Document, artifacts: &Artifacts, dian_response_xml: &str) {
+    async fn attached_document(
+        &self,
+        document: &Document,
+        artifacts: &Artifacts,
+        dian_response_xml: &str,
+    ) {
         let result: Result<usize, String> = async {
             let payload: InvoicePayload = payload_with_number(document)?;
             let (issue_date, issue_time) = core_domain::time::colombia_date_time(Utc::now());
@@ -369,8 +471,12 @@ impl DocumentProcessor {
         }
         .await;
         match result {
-            Ok(size) => info!(document_id = %document.id, size, "AttachedDocument generated (delivery not implemented)"),
-            Err(e) => warn!(document_id = %document.id, error = %e, "AttachedDocument generation failed"),
+            Ok(size) => {
+                info!(document_id = %document.id, size, "AttachedDocument generated (delivery not implemented)")
+            }
+            Err(e) => {
+                warn!(document_id = %document.id, error = %e, "AttachedDocument generation failed")
+            }
         }
     }
 
@@ -392,11 +498,16 @@ impl DocumentProcessor {
         let is_hab = is_habilitacion(&document);
         let breaker = self.breakers.for_environment(is_hab);
         if !breaker.can_execute().await {
-            let run_at = Utc::now() + chrono::Duration::from_std(breaker.cooldown()).unwrap_or_default();
+            let run_at =
+                Utc::now() + chrono::Duration::from_std(breaker.cooldown()).unwrap_or_default();
             return self.jobs.release(job.id, run_at).await;
         }
 
-        let outcome = match self.soap.get_status_zip(document.tenant_id, &zip_key, is_hab).await {
+        let outcome = match self
+            .soap
+            .get_status_zip(document.tenant_id, &zip_key, is_hab)
+            .await
+        {
             Ok(response) => {
                 breaker.record_success().await;
                 let code = response.status_code.clone();
@@ -405,7 +516,11 @@ impl DocumentProcessor {
                         .transition(
                             &job,
                             Transition::new(document.id, DocumentStatus::DianAccepted)
-                                .with_event(response_event(document.id, EventStatus::Accepted, response))
+                                .with_event(response_event(
+                                    document.id,
+                                    EventStatus::Accepted,
+                                    response,
+                                ))
                                 .with_job(JobOutcome::Complete(job.id)),
                         )
                         .await;
@@ -415,7 +530,11 @@ impl DocumentProcessor {
                         .transition(
                             &job,
                             Transition::new(document.id, DocumentStatus::DianRejected)
-                                .with_event(response_event(document.id, EventStatus::Rejected, response))
+                                .with_event(response_event(
+                                    document.id,
+                                    EventStatus::Rejected,
+                                    response,
+                                ))
                                 .with_job(JobOutcome::Complete(job.id)),
                         )
                         .await;
@@ -429,10 +548,18 @@ impl DocumentProcessor {
         };
 
         if job.is_last_attempt() {
-            let reason = format!("Status polling exhausted after {} attempts: {}", job.attempts, outcome);
+            let reason = format!(
+                "Status polling exhausted after {} attempts: {}",
+                job.attempts, outcome
+            );
             warn!(document_id = %document.id, %reason);
             self.documents
-                .record_event(&DianEvent::new(document.id, EventStatus::Error, "POLLING_EXHAUSTED", reason.clone()))
+                .record_event(&DianEvent::new(
+                    document.id,
+                    EventStatus::Error,
+                    "POLLING_EXHAUSTED",
+                    reason.clone(),
+                ))
                 .await?;
             return self.jobs.bury(job.id, &reason).await;
         }
@@ -494,7 +621,14 @@ mod tests {
                 backoff_max: Duration::from_millis(1),
             },
         );
-        Harness { store, tenant, signer, soap, breakers, processor }
+        Harness {
+            store,
+            tenant,
+            signer,
+            soap,
+            breakers,
+            processor,
+        }
     }
 
     fn harness() -> Harness {
@@ -503,8 +637,15 @@ mod tests {
 
     impl Harness {
         async fn issue_invoice(&self, payload: InvoicePayload) -> uuid::Uuid {
-            let issue = IssueService::new(self.store.clone(), self.processor.config.transmit_max_attempts);
-            match issue.issue_invoice(&self.tenant, payload, None).await.unwrap() {
+            let issue = IssueService::new(
+                self.store.clone(),
+                self.processor.config.transmit_max_attempts,
+            );
+            match issue
+                .issue_invoice(&self.tenant, payload, None)
+                .await
+                .unwrap()
+            {
                 IssueOutcome::Created(d) => d.document_id,
                 other => panic!("unexpected {:?}", other),
             }
@@ -512,7 +653,11 @@ mod tests {
 
         /// Reclama y procesa los trabajos listos, como haría el worker (una pasada).
         async fn run_once(&self) -> usize {
-            let jobs = self.store.claim("test", 50, Duration::from_secs(600)).await.unwrap();
+            let jobs = self
+                .store
+                .claim("test", 50, Duration::from_secs(600))
+                .await
+                .unwrap();
             let count = jobs.len();
             for job in jobs {
                 self.processor.process(job).await.unwrap();
@@ -534,11 +679,25 @@ mod tests {
 
         let doc = h.store.document(id).unwrap();
         assert_eq!(doc.status, DocumentStatus::DianAccepted);
-        let (_, expected_cufe) = ubl_engine::generate_invoice_xml(&invoice_payload(1), "tk-from-range").unwrap();
-        assert_eq!(doc.cufe_cude, expected_cufe, "CUFE must use the resolution's technical key");
-        assert!(h.soap.last_xml().contains("<ds:SignatureValue>fake</ds:SignatureValue>"));
-        assert_eq!(*h.soap.last_tenant.lock().unwrap(), Some(h.tenant.id), "SOAP identity is the issuing tenant");
-        assert_eq!(h.store.events_for(id)[0].event_status, EventStatus::Accepted);
+        let (_, expected_cufe) =
+            ubl_engine::generate_invoice_xml(&invoice_payload(1), "tk-from-range").unwrap();
+        assert_eq!(
+            doc.cufe_cude, expected_cufe,
+            "CUFE must use the resolution's technical key"
+        );
+        assert!(h
+            .soap
+            .last_xml()
+            .contains("<ds:SignatureValue>fake</ds:SignatureValue>"));
+        assert_eq!(
+            *h.soap.last_tenant.lock().unwrap(),
+            Some(h.tenant.id),
+            "SOAP identity is the issuing tenant"
+        );
+        assert_eq!(
+            h.store.events_for(id)[0].event_status,
+            EventStatus::Accepted
+        );
         assert_eq!(h.store.jobs_for(id)[0].status, JobStatus::Done);
     }
 
@@ -546,7 +705,7 @@ mod tests {
     async fn credit_note_is_issued_with_a_cude_and_its_invoice_reference() {
         let h = harness();
         let note = InvoicePayload {
-            document_type: "credit_note".into(),
+            document_type: ubl_engine::payload::InvoiceDocumentType::CreditNote,
             prefix: "NC".into(),
             number: 1,
             billing_reference: Some(ubl_engine::payload::BillingReferencePayload {
@@ -579,10 +738,18 @@ mod tests {
     async fn payroll_and_support_documents_use_the_persisted_number() {
         let h = harness();
         let issue = IssueService::new(h.store.clone(), 3);
-        let IssueOutcome::Created(payroll) = issue.issue_payroll(&h.tenant, payroll_payload(1), None).await.unwrap() else {
+        let IssueOutcome::Created(payroll) = issue
+            .issue_payroll(&h.tenant, payroll_payload(1), None)
+            .await
+            .unwrap()
+        else {
             panic!()
         };
-        let IssueOutcome::Created(support) = issue.issue_support_document(&h.tenant, support_payload(), None).await.unwrap() else {
+        let IssueOutcome::Created(support) = issue
+            .issue_support_document(&h.tenant, support_payload(), None)
+            .await
+            .unwrap()
+        else {
             panic!()
         };
 
@@ -591,19 +758,31 @@ mod tests {
         assert_eq!(h.status(payroll.document_id), DocumentStatus::DianAccepted);
         let support_doc = h.store.document(support.document_id).unwrap();
         assert_eq!(support_doc.status, DocumentStatus::DianAccepted);
-        assert!(support_doc.original_xml.unwrap().contains("DS5000"), "server-assigned number must be in the XML");
+        assert!(
+            support_doc.original_xml.unwrap().contains("DS5000"),
+            "server-assigned number must be in the XML"
+        );
     }
 
     #[tokio::test]
     async fn signing_failure_marks_the_document_failed() {
-        let h = harness_with(FakeSigner { fail: true, ..Default::default() }, 3);
+        let h = harness_with(
+            FakeSigner {
+                fail: true,
+                ..Default::default()
+            },
+            3,
+        );
         let id = h.issue_invoice(invoice_payload(1)).await;
 
         h.run_once().await;
 
         assert_eq!(h.status(id), DocumentStatus::ProcessingFailed);
         let events = h.store.events_for(id);
-        assert_eq!(events[0].dian_response_code.as_deref(), Some("PROCESSING_FAILED"));
+        assert_eq!(
+            events[0].dian_response_code.as_deref(),
+            Some("PROCESSING_FAILED")
+        );
         assert_eq!(h.store.jobs_for(id)[0].status, JobStatus::Done);
         assert_eq!(h.soap.calls(&h.soap.send_calls), 0);
     }
@@ -612,7 +791,8 @@ mod tests {
     async fn retry_reuses_the_signed_xml_and_checks_status_before_resending() {
         let h = harness();
         let id = h.issue_invoice(invoice_payload(1)).await;
-        h.soap.script_send(vec![Err("timeout after request was sent".into())]);
+        h.soap
+            .script_send(vec![Err("timeout after request was sent".into())]);
         h.soap.script_status(vec![ok("00")]);
 
         h.run_once().await;
@@ -625,8 +805,16 @@ mod tests {
         h.run_once().await;
 
         assert_eq!(h.status(id), DocumentStatus::DianAccepted);
-        assert_eq!(h.signer.calls.load(Ordering::SeqCst), 1, "the XML is signed only once");
-        assert_eq!(h.soap.calls(&h.soap.send_calls), 1, "accepted per GetStatus: no second send");
+        assert_eq!(
+            h.signer.calls.load(Ordering::SeqCst),
+            1,
+            "the XML is signed only once"
+        );
+        assert_eq!(
+            h.soap.calls(&h.soap.send_calls),
+            1,
+            "accepted per GetStatus: no second send"
+        );
         assert_eq!(h.soap.calls(&h.soap.status_calls), 1);
     }
 
@@ -634,7 +822,8 @@ mod tests {
     async fn exhausted_transmission_goes_to_contingency_and_is_requeued() {
         let h = harness_with(FakeSigner::default(), 2);
         let id = h.issue_invoice(invoice_payload(1)).await;
-        h.soap.script_send(vec![Err("down".into()), Err("down".into())]);
+        h.soap
+            .script_send(vec![Err("down".into()), Err("down".into())]);
 
         h.run_once().await;
         h.store.make_jobs_due();
@@ -678,11 +867,20 @@ mod tests {
 
         h.run_once().await;
         assert_eq!(h.status(id), DocumentStatus::SentDian);
-        let poll = h.store.jobs_for(id).into_iter().find(|j| j.kind == JobKind::PollStatus).unwrap();
+        let poll = h
+            .store
+            .jobs_for(id)
+            .into_iter()
+            .find(|j| j.kind == JobKind::PollStatus)
+            .unwrap();
         assert_eq!(poll.payload["zip_key"], "zip-key-1");
 
         h.run_once().await;
-        assert_eq!(h.status(id), DocumentStatus::SentDian, "status 98 = still processing");
+        assert_eq!(
+            h.status(id),
+            DocumentStatus::SentDian,
+            "status 98 = still processing"
+        );
         h.store.make_jobs_due();
         h.run_once().await;
         assert_eq!(h.status(id), DocumentStatus::DianAccepted);
@@ -694,7 +892,8 @@ mod tests {
         let mut payload = invoice_payload(1);
         payload.test_set_id = Some("8a7b6c5d-1234".into());
         let id = h.issue_invoice(payload).await;
-        h.soap.script_status_zip(vec![ok("98"), ok("98"), ok("98"), ok("98")]);
+        h.soap
+            .script_status_zip(vec![ok("98"), ok("98"), ok("98"), ok("98")]);
 
         h.run_once().await; // transmisión
         for _ in 0..5 {
@@ -702,8 +901,17 @@ mod tests {
             h.run_once().await;
         }
 
-        assert_eq!(h.soap.calls(&h.soap.status_zip_calls), 3, "poll_max_attempts = 3");
-        let poll = h.store.jobs_for(id).into_iter().find(|j| j.kind == JobKind::PollStatus).unwrap();
+        assert_eq!(
+            h.soap.calls(&h.soap.status_zip_calls),
+            3,
+            "poll_max_attempts = 3"
+        );
+        let poll = h
+            .store
+            .jobs_for(id)
+            .into_iter()
+            .find(|j| j.kind == JobKind::PollStatus)
+            .unwrap();
         assert_eq!(poll.status, JobStatus::Dead);
         assert_eq!(h.status(id), DocumentStatus::SentDian);
         assert!(h
@@ -729,7 +937,12 @@ mod tests {
         h.run_once().await;
 
         assert_eq!(h.status(id), DocumentStatus::SentDian);
-        let poll = h.store.jobs_for(id).into_iter().find(|j| j.kind == JobKind::PollStatus).unwrap();
+        let poll = h
+            .store
+            .jobs_for(id)
+            .into_iter()
+            .find(|j| j.kind == JobKind::PollStatus)
+            .unwrap();
         assert_eq!((poll.status, poll.attempts), (JobStatus::Queued, 0));
     }
 
@@ -742,6 +955,30 @@ mod tests {
         h.run_once().await;
 
         assert_eq!(h.status(id), DocumentStatus::DianRejected);
-        assert_eq!(h.store.events_for(id)[0].event_status, EventStatus::Rejected);
+        assert_eq!(
+            h.store.events_for(id)[0].event_status,
+            EventStatus::Rejected
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_sync_status_keeps_the_document_retryable() {
+        let h = harness();
+        let id = h.issue_invoice(invoice_payload(1)).await;
+        h.soap.script_send(vec![ok("98"), ok("00")]);
+
+        h.run_once().await;
+        assert_eq!(h.status(id), DocumentStatus::Pending);
+        let job = &h.store.jobs_for(id)[0];
+        assert_eq!(job.status, JobStatus::Queued);
+        assert!(job
+            .last_error
+            .as_deref()
+            .unwrap()
+            .contains("Unexpected DIAN status code '98'"));
+
+        h.store.make_jobs_due();
+        h.run_once().await;
+        assert_eq!(h.status(id), DocumentStatus::DianAccepted);
     }
 }

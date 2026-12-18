@@ -28,9 +28,11 @@ impl ApiConfig {
         Ok(Self {
             dian_hab_url: optional_env("DIAN_HAB_URL"),
             dian_prod_url: optional_env("DIAN_PROD_URL"),
-            inbound_allow_unverified_signatures: std::env::var("INBOUND_ALLOW_UNVERIFIED_SIGNATURES")
-                .map(|v| v.eq_ignore_ascii_case("true"))
-                .unwrap_or(false),
+            inbound_allow_unverified_signatures: std::env::var(
+                "INBOUND_ALLOW_UNVERIFIED_SIGNATURES",
+            )
+            .map(|v| v.eq_ignore_ascii_case("true"))
+            .unwrap_or(false),
             transmit_max_attempts: parsed_env("TRANSMIT_MAX_ATTEMPTS", 5)?,
             inbound_trusted_ca_pem: optional_env("INBOUND_TRUSTED_CA_PEM"),
             inbound_intermediates_pem: optional_env("INBOUND_INTERMEDIATES_PEM"),
@@ -46,7 +48,10 @@ impl ApiConfig {
                 Some(value) => {
                     let value = value.trim().to_ascii_lowercase();
                     if value.len() != 64 || !value.chars().all(|c| c.is_ascii_hexdigit()) {
-                        return Err("ADMIN_TOKEN_SHA256 must be the hex SHA-256 of the admin token".to_string());
+                        return Err(
+                            "ADMIN_TOKEN_SHA256 must be the hex SHA-256 of the admin token"
+                                .to_string(),
+                        );
                     }
                     Some(value)
                 }

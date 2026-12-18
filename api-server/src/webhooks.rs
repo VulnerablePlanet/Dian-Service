@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateWebhook {
     pub target_url: String,
     /// `*` o un evento concreto (`document.accepted`, `document.rejected`,
@@ -24,7 +25,10 @@ pub async fn create_webhook(
     Extension(tenant): Extension<Tenant>,
     Json(body): Json<CreateWebhook>,
 ) -> Result<(StatusCode, Json<Value>), ApiError> {
-    let created = state.webhooks.register(&tenant, &body.target_url, &body.event_type).await?;
+    let created = state
+        .webhooks
+        .register(&tenant, &body.target_url, &body.event_type)
+        .await?;
     Ok((
         StatusCode::CREATED,
         Json(json!({
@@ -42,7 +46,9 @@ pub async fn list_webhooks(
     State(state): State<SharedState>,
     Extension(tenant): Extension<Tenant>,
 ) -> Result<Json<Value>, ApiError> {
-    Ok(Json(json!({ "webhooks": state.webhooks.list(&tenant).await? })))
+    Ok(Json(
+        json!({ "webhooks": state.webhooks.list(&tenant).await? }),
+    ))
 }
 
 /// DELETE /api/v1/webhooks/:id

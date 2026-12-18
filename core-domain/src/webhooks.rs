@@ -102,8 +102,14 @@ mod tests {
 
     #[test]
     fn only_final_states_are_notified() {
-        assert_eq!(event_for(DocumentStatus::DianAccepted), Some("document.accepted"));
-        assert_eq!(event_for(DocumentStatus::ContingencyPending), Some("document.contingency"));
+        assert_eq!(
+            event_for(DocumentStatus::DianAccepted),
+            Some("document.accepted")
+        );
+        assert_eq!(
+            event_for(DocumentStatus::ContingencyPending),
+            Some("document.contingency")
+        );
         assert_eq!(event_for(DocumentStatus::SentDian), None);
         assert_eq!(event_for(DocumentStatus::Pending), None);
         for status in DocumentStatus::ALL {
@@ -118,13 +124,36 @@ mod tests {
     #[test]
     fn private_and_special_addresses_are_not_public() {
         for ip in [
-            "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1",
-            "0.0.0.0", "255.255.255.255", "224.0.0.1", "192.0.2.10", "::1", "fd00::1", "fe80::1",
-            "::ffff:10.0.0.1", "::ffff:127.0.0.1", "64:ff9b::a00:1", "2001:db8::1",
+            "127.0.0.1",
+            "10.1.2.3",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "255.255.255.255",
+            "224.0.0.1",
+            "192.0.2.10",
+            "::1",
+            "fd00::1",
+            "fe80::1",
+            "::ffff:10.0.0.1",
+            "::ffff:127.0.0.1",
+            "64:ff9b::a00:1",
+            "2001:db8::1",
         ] {
-            assert!(!is_public_ip(ip.parse().unwrap()), "{} must not be public", ip);
+            assert!(
+                !is_public_ip(ip.parse().unwrap()),
+                "{} must not be public",
+                ip
+            );
         }
-        for ip in ["8.8.8.8", "200.69.105.1", "2800:3f0:4005::200e", "::ffff:8.8.4.4"] {
+        for ip in [
+            "8.8.8.8",
+            "200.69.105.1",
+            "2800:3f0:4005::200e",
+            "::ffff:8.8.4.4",
+        ] {
             assert!(is_public_ip(ip.parse().unwrap()), "{} is public", ip);
         }
     }

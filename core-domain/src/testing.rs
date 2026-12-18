@@ -12,11 +12,13 @@ use crate::models::{
 };
 use crate::numbering::next_number;
 use crate::ports::{
-    AdminRepository, CertificateRepository, DocumentRepository, DomainError, HealthProbe, IssueOutcome,
-    IssuedDocument, JobOutcome, JobRepository, NewInboundDocument, NewOutboundDocument,
-    TenantRepository, Transition, WebhookDelivery, WebhookRepository,
+    AdminRepository, CertificateRepository, DocumentRepository, DomainError, HealthProbe,
+    IssueOutcome, IssuedDocument, JobOutcome, JobRepository, NewInboundDocument,
+    NewOutboundDocument, TenantRepository, Transition, WebhookDelivery, WebhookRepository,
 };
-use crate::webhooks::{event_for, notification_data, NotifiedDocument, EVENT_ALL, MAX_DELIVERY_ATTEMPTS};
+use crate::webhooks::{
+    event_for, notification_data, NotifiedDocument, EVENT_ALL, MAX_DELIVERY_ATTEMPTS,
+};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use std::collections::HashMap;
@@ -137,7 +139,11 @@ impl InMemoryStore {
     pub fn add_tenant(&self, tenant: Tenant) {
         let mut state = self.state.lock().unwrap();
         if let Some(secret) = tenant.api_keys.get("secret").and_then(|v| v.as_str()) {
-            state.api_keys.push(api_key_record(tenant.id, "test", crate::api_keys::hash(secret)));
+            state.api_keys.push(api_key_record(
+                tenant.id,
+                "test",
+                crate::api_keys::hash(secret),
+            ));
         }
         state.tenants.push(tenant);
     }
@@ -168,7 +174,11 @@ impl InMemoryStore {
 
     /// Inserta un documento ya existente (sin pasar por la emisión).
     pub fn insert_document(&self, document: Document) {
-        self.state.lock().unwrap().documents.insert(document.id, document);
+        self.state
+            .lock()
+            .unwrap()
+            .documents
+            .insert(document.id, document);
     }
 
     pub fn enqueue(&self, job: NewJob) {
@@ -209,7 +219,14 @@ impl InMemoryStore {
     }
 
     pub fn deliveries(&self) -> Vec<StoredDelivery> {
-        let mut deliveries: Vec<StoredDelivery> = self.state.lock().unwrap().deliveries.values().cloned().collect();
+        let mut deliveries: Vec<StoredDelivery> = self
+            .state
+            .lock()
+            .unwrap()
+            .deliveries
+            .values()
+            .cloned()
+            .collect();
         deliveries.sort_by_key(|d| d.created_at);
         deliveries
     }
@@ -239,16 +256,27 @@ impl InMemoryStore {
 impl TenantRepository for InMemoryStore {
     async fn find_by_api_key_hash(&self, key_hash: &str) -> Result<Option<Tenant>, DomainError> {
         let state = self.state.lock().unwrap();
-        let Some(key) = state.api_keys.iter().find(|k| k.key_hash == key_hash && k.revoked_at.is_none()) else {
+        let Some(key) = state
+            .api_keys
+            .iter()
+            .find(|k| k.key_hash == key_hash && k.revoked_at.is_none())
+        else {
             return Ok(None);
         };
-        Ok(state.tenants.iter().find(|t| t.id == key.tenant_id).cloned())
+        Ok(state
+            .tenants
+            .iter()
+            .find(|t| t.id == key.tenant_id)
+            .cloned())
     }
 }
 
 #[async_trait]
 impl CertificateRepository for InMemoryStore {
-    async fn find_active_certificate(&self, tenant_id: Uuid) -> Result<Option<Certificate>, DomainError> {
+    async fn find_active_certificate(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Option<Certificate>, DomainError> {
         Ok(self
             .state
             .lock()
@@ -270,7 +298,10 @@ impl DocumentRepository for InMemoryStore {
         let mut state = self.state.lock().unwrap();
 
         if let Some(key) = &document.idempotency {
-            if let Some((hash, issued)) = state.idempotency.get(&(document.tenant_id, key.key.clone())) {
+            if let Some((hash, issued)) = state
+                .idempotency
+                .get(&(document.tenant_id, key.key.clone()))
+            {
                 if *hash != key.request_hash {
                     return Err(DomainError::Validation(
                         "La clave de idempotencia ya se uso con un cuerpo distinto".to_string(),
@@ -309,7 +340,10 @@ impl DocumentRepository for InMemoryStore {
                 && d.document_number == number
         });
         if duplicate {
-            return Err(DomainError::Conflict(format!("El documento {}{} ya existe", document.prefix, number)));
+            return Err(DomainError::Conflict(format!(
+                "El documento {}{} ya existe",
+                document.prefix, number
+            )));
         }
 
         state.ranges.get_mut(&range.id).unwrap().current_counter = number;
@@ -387,11 +421,18 @@ impl DocumentRepository for InMemoryStore {
         Ok(self.document(id))
     }
 
-    async fn find_tenant_document(&self, tenant_id: Uuid, id: Uuid) -> Result<Option<Document>, DomainError> {
+    async fn find_tenant_document(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<Document>, DomainError> {
         Ok(self.document(id).filter(|d| d.tenant_id == tenant_id))
     }
 
-    async fn find_numbering_range(&self, id: Uuid) -> Result<Option<crate::models::NumberingRange>, DomainError> {
+    async fn find_numbering_range(
+        &self,
+        id: Uuid,
+    ) -> Result<Option<crate::models::NumberingRange>, DomainError> {
         Ok(self.range(id))
     }
 
@@ -432,7 +473,11 @@ impl DocumentRepository for InMemoryStore {
         if !current.can_transition_to(transition.to) {
             return Ok(false);
         }
-        state.documents.get_mut(&transition.document_id).unwrap().status = transition.to;
+        state
+            .documents
+            .get_mut(&transition.document_id)
+            .unwrap()
+            .status = transition.to;
         if let Some(event_type) = event_for(transition.to) {
             let document = state.documents[&transition.document_id].clone();
             let data = notification_data(&NotifiedDocument {
@@ -496,7 +541,12 @@ impl DocumentRepository for InMemoryStore {
 
 #[async_trait]
 impl JobRepository for InMemoryStore {
-    async fn claim(&self, _worker_id: &str, limit: i64, lease: Duration) -> Result<Vec<Job>, DomainError> {
+    async fn claim(
+        &self,
+        _worker_id: &str,
+        limit: i64,
+        lease: Duration,
+    ) -> Result<Vec<Job>, DomainError> {
         let now = Utc::now();
         let mut state = self.state.lock().unwrap();
         let mut ready: Vec<Uuid> = state
@@ -504,7 +554,7 @@ impl JobRepository for InMemoryStore {
             .values()
             .filter(|j| {
                 (j.status == JobStatus::Queued && j.run_at <= now)
-                    || (j.status == JobStatus::Running && j.locked_until.map_or(false, |t| t < now))
+                    || (j.status == JobStatus::Running && j.locked_until.is_some_and(|t| t < now))
             })
             .filter(|j| j.attempts < j.max_attempts)
             .map(|j| j.id)
@@ -512,7 +562,8 @@ impl JobRepository for InMemoryStore {
         ready.sort_by_key(|id| state.jobs[id].run_at);
         ready.truncate(limit.max(0) as usize);
 
-        let lease = chrono::Duration::from_std(lease).unwrap_or_else(|_| chrono::Duration::minutes(10));
+        let lease =
+            chrono::Duration::from_std(lease).unwrap_or_else(|_| chrono::Duration::minutes(10));
         Ok(ready
             .into_iter()
             .map(|id| {
@@ -537,7 +588,12 @@ impl JobRepository for InMemoryStore {
         Ok(())
     }
 
-    async fn retry(&self, job_id: Uuid, run_at: DateTime<Utc>, error: &str) -> Result<(), DomainError> {
+    async fn retry(
+        &self,
+        job_id: Uuid,
+        run_at: DateTime<Utc>,
+        error: &str,
+    ) -> Result<(), DomainError> {
         let mut state = self.state.lock().unwrap();
         let job = state.job_mut(job_id)?;
         job.status = JobStatus::Queued;
@@ -621,7 +677,9 @@ impl WebhookRepository for InMemoryStore {
     async fn delete_webhook(&self, tenant_id: Uuid, webhook_id: Uuid) -> Result<bool, DomainError> {
         let mut state = self.state.lock().unwrap();
         let before = state.webhooks.len();
-        state.webhooks.retain(|w| !(w.id == webhook_id && w.tenant_id == tenant_id));
+        state
+            .webhooks
+            .retain(|w| !(w.id == webhook_id && w.tenant_id == tenant_id));
         let deleted = state.webhooks.len() < before;
         if deleted {
             state.deliveries.retain(|_, d| d.webhook_id != webhook_id);
@@ -629,7 +687,11 @@ impl WebhookRepository for InMemoryStore {
         Ok(deleted)
     }
 
-    async fn claim_deliveries(&self, limit: i64, lease: Duration) -> Result<Vec<WebhookDelivery>, DomainError> {
+    async fn claim_deliveries(
+        &self,
+        limit: i64,
+        lease: Duration,
+    ) -> Result<Vec<WebhookDelivery>, DomainError> {
         let now = Utc::now();
         let mut state = self.state.lock().unwrap();
         let mut ready: Vec<Uuid> = state
@@ -643,7 +705,8 @@ impl WebhookRepository for InMemoryStore {
             .collect();
         ready.sort_by_key(|id| state.deliveries[id].run_at);
         ready.truncate(limit.max(0) as usize);
-        let lease = chrono::Duration::from_std(lease).map_err(|e| DomainError::Internal(e.to_string()))?;
+        let lease = chrono::Duration::from_std(lease)
+            .map_err(|e| DomainError::internal_from(e.to_string(), e))?;
         let mut claimed = Vec::new();
         for id in ready {
             let delivery = state.deliveries.get_mut(&id).unwrap();
@@ -656,7 +719,7 @@ impl WebhookRepository for InMemoryStore {
                 .iter()
                 .find(|w| w.id == delivery.webhook_id)
                 .cloned()
-                .ok_or_else(|| DomainError::Internal("delivery without webhook".to_string()))?;
+                .ok_or_else(|| DomainError::internal("delivery without webhook"))?;
             claimed.push(WebhookDelivery {
                 id,
                 tenant_id: webhook.tenant_id,
@@ -673,7 +736,11 @@ impl WebhookRepository for InMemoryStore {
         Ok(claimed)
     }
 
-    async fn complete_delivery(&self, delivery_id: Uuid, status_code: u16) -> Result<(), DomainError> {
+    async fn complete_delivery(
+        &self,
+        delivery_id: Uuid,
+        status_code: u16,
+    ) -> Result<(), DomainError> {
         let mut state = self.state.lock().unwrap();
         let delivery = state
             .deliveries
@@ -705,7 +772,12 @@ impl WebhookRepository for InMemoryStore {
         Ok(())
     }
 
-    async fn bury_delivery(&self, delivery_id: Uuid, error: &str, status_code: Option<u16>) -> Result<(), DomainError> {
+    async fn bury_delivery(
+        &self,
+        delivery_id: Uuid,
+        error: &str,
+        status_code: Option<u16>,
+    ) -> Result<(), DomainError> {
         let mut state = self.state.lock().unwrap();
         let delivery = state
             .deliveries
@@ -721,10 +793,17 @@ impl WebhookRepository for InMemoryStore {
 
 #[async_trait]
 impl AdminRepository for InMemoryStore {
-    async fn create_tenant(&self, tenant: NewTenant, audit: &AuditEntry) -> Result<Tenant, DomainError> {
+    async fn create_tenant(
+        &self,
+        tenant: NewTenant,
+        audit: &AuditEntry,
+    ) -> Result<Tenant, DomainError> {
         let mut state = self.state.lock().unwrap();
         if state.tenants.iter().any(|t| t.tax_id == tenant.tax_id) {
-            return Err(DomainError::Conflict(format!("Ya existe un tenant con NIT {}", tenant.tax_id)));
+            return Err(DomainError::Conflict(format!(
+                "Ya existe un tenant con NIT {}",
+                tenant.tax_id
+            )));
         }
         let created = Tenant {
             id: tenant.id,
@@ -743,10 +822,21 @@ impl AdminRepository for InMemoryStore {
     }
 
     async fn find_tenant(&self, tenant_id: Uuid) -> Result<Option<Tenant>, DomainError> {
-        Ok(self.state.lock().unwrap().tenants.iter().find(|t| t.id == tenant_id).cloned())
+        Ok(self
+            .state
+            .lock()
+            .unwrap()
+            .tenants
+            .iter()
+            .find(|t| t.id == tenant_id)
+            .cloned())
     }
 
-    async fn create_api_key(&self, key: ApiKeyRecord, audit: &AuditEntry) -> Result<(), DomainError> {
+    async fn create_api_key(
+        &self,
+        key: ApiKeyRecord,
+        audit: &AuditEntry,
+    ) -> Result<(), DomainError> {
         let mut state = self.state.lock().unwrap();
         state.api_keys.push(key);
         state.audit.push(audit.clone());
@@ -765,7 +855,12 @@ impl AdminRepository for InMemoryStore {
             .collect())
     }
 
-    async fn revoke_api_key(&self, tenant_id: Uuid, key_id: Uuid, audit: &AuditEntry) -> Result<bool, DomainError> {
+    async fn revoke_api_key(
+        &self,
+        tenant_id: Uuid,
+        key_id: Uuid,
+        audit: &AuditEntry,
+    ) -> Result<bool, DomainError> {
         let mut state = self.state.lock().unwrap();
         let Some(key) = state
             .api_keys
@@ -779,10 +874,16 @@ impl AdminRepository for InMemoryStore {
         Ok(true)
     }
 
-    async fn activate_certificate(&self, certificate: Certificate, audit: &AuditEntry) -> Result<(), DomainError> {
+    async fn activate_certificate(
+        &self,
+        certificate: Certificate,
+        audit: &AuditEntry,
+    ) -> Result<(), DomainError> {
         let mut state = self.state.lock().unwrap();
         for existing in state.certificates.iter_mut() {
-            if existing.tenant_id == certificate.tenant_id && existing.status == CertificateStatus::Active {
+            if existing.tenant_id == certificate.tenant_id
+                && existing.status == CertificateStatus::Active
+            {
                 existing.status = CertificateStatus::Revoked;
             }
         }
@@ -791,7 +892,11 @@ impl AdminRepository for InMemoryStore {
         Ok(())
     }
 
-    async fn add_numbering_range(&self, range: NumberingRange, audit: &AuditEntry) -> Result<(), DomainError> {
+    async fn add_numbering_range(
+        &self,
+        range: NumberingRange,
+        audit: &AuditEntry,
+    ) -> Result<(), DomainError> {
         let mut state = self.state.lock().unwrap();
         let overlaps = state.ranges.values().any(|r| {
             r.tenant_id == range.tenant_id
@@ -821,7 +926,11 @@ impl AdminRepository for InMemoryStore {
                 id: j.id,
                 kind: j.kind,
                 document_id: j.document_id,
-                tenant_id: state.documents.get(&j.document_id).map(|d| d.tenant_id).unwrap_or_default(),
+                tenant_id: state
+                    .documents
+                    .get(&j.document_id)
+                    .map(|d| d.tenant_id)
+                    .unwrap_or_default(),
                 attempts: j.attempts,
                 last_error: j.last_error.clone(),
                 failed_at: j.run_at,
@@ -831,7 +940,12 @@ impl AdminRepository for InMemoryStore {
 
     async fn retry_dead_job(&self, job_id: Uuid, audit: &AuditEntry) -> Result<bool, DomainError> {
         let mut state = self.state.lock().unwrap();
-        let Some(job) = state.jobs.get(&job_id).filter(|j| j.status == JobStatus::Dead).cloned() else {
+        let Some(job) = state
+            .jobs
+            .get(&job_id)
+            .filter(|j| j.status == JobStatus::Dead)
+            .cloned()
+        else {
             return Ok(false);
         };
         let status = state
@@ -840,7 +954,10 @@ impl AdminRepository for InMemoryStore {
             .ok_or_else(|| DomainError::NotFound(format!("document {}", job.document_id)))?
             .status;
         let allowed = match job.kind {
-            JobKind::Transmit => matches!(status, DocumentStatus::Pending | DocumentStatus::ContingencyPending),
+            JobKind::Transmit => matches!(
+                status,
+                DocumentStatus::Pending | DocumentStatus::ContingencyPending
+            ),
             JobKind::PollStatus => status == DocumentStatus::SentDian,
         };
         if !allowed {
@@ -850,10 +967,16 @@ impl AdminRepository for InMemoryStore {
             )));
         }
         if state.has_active_job(job.document_id, job.kind) {
-            return Err(DomainError::Conflict("El documento ya tiene un trabajo activo".to_string()));
+            return Err(DomainError::Conflict(
+                "El documento ya tiene un trabajo activo".to_string(),
+            ));
         }
-        state.documents.get_mut(&job.document_id).unwrap().status =
-            if job.kind == JobKind::Transmit { DocumentStatus::Pending } else { status };
+        state.documents.get_mut(&job.document_id).unwrap().status = if job.kind == JobKind::Transmit
+        {
+            DocumentStatus::Pending
+        } else {
+            status
+        };
         let stored = state.jobs.get_mut(&job_id).unwrap();
         stored.status = JobStatus::Queued;
         stored.attempts = 0;
@@ -888,9 +1011,17 @@ impl AdminRepository for InMemoryStore {
             .collect())
     }
 
-    async fn retry_dead_delivery(&self, delivery_id: Uuid, audit: &AuditEntry) -> Result<bool, DomainError> {
+    async fn retry_dead_delivery(
+        &self,
+        delivery_id: Uuid,
+        audit: &AuditEntry,
+    ) -> Result<bool, DomainError> {
         let mut state = self.state.lock().unwrap();
-        let Some(delivery) = state.deliveries.get_mut(&delivery_id).filter(|d| d.status == "dead") else {
+        let Some(delivery) = state
+            .deliveries
+            .get_mut(&delivery_id)
+            .filter(|d| d.status == "dead")
+        else {
             return Ok(false);
         };
         delivery.status = "queued";

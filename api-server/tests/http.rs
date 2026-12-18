@@ -30,10 +30,14 @@ struct NoSigner;
 #[async_trait]
 impl CryptoSigner for NoSigner {
     async fn sign_for_tenant(&self, _tenant_id: Uuid, _xml: &str) -> Result<String, DomainError> {
-        Err(DomainError::Crypto("not used in HTTP tests".into()))
+        Err(DomainError::crypto("not used in HTTP tests"))
     }
-    async fn sign_soap_for_tenant(&self, _tenant_id: Uuid, _envelope: &str) -> Result<String, DomainError> {
-        Err(DomainError::Crypto("not used in HTTP tests".into()))
+    async fn sign_soap_for_tenant(
+        &self,
+        _tenant_id: Uuid,
+        _envelope: &str,
+    ) -> Result<String, DomainError> {
+        Err(DomainError::crypto("not used in HTTP tests"))
     }
 }
 
@@ -41,13 +45,24 @@ struct NoSoap;
 
 #[async_trait]
 impl DianSoapClient for NoSoap {
-    async fn send_bill_sync(&self, _: Uuid, _: &[u8], _: bool) -> Result<DianResponse, DomainError> {
+    async fn send_bill_sync(
+        &self,
+        _: Uuid,
+        _: &[u8],
+        _: bool,
+    ) -> Result<DianResponse, DomainError> {
         unreachable!()
     }
     async fn send_bill_async(&self, _: Uuid, _: &[u8], _: bool) -> Result<String, DomainError> {
         unreachable!()
     }
-    async fn send_test_set_async(&self, _: Uuid, _: &[u8], _: &str, _: bool) -> Result<String, DomainError> {
+    async fn send_test_set_async(
+        &self,
+        _: Uuid,
+        _: &[u8],
+        _: &str,
+        _: bool,
+    ) -> Result<String, DomainError> {
         unreachable!()
     }
     async fn get_status(&self, _: Uuid, _: &str, _: bool) -> Result<DianResponse, DomainError> {
@@ -56,7 +71,12 @@ impl DianSoapClient for NoSoap {
     async fn get_status_zip(&self, _: Uuid, _: &str, _: bool) -> Result<DianResponse, DomainError> {
         unreachable!()
     }
-    async fn send_event_update_status(&self, _: Uuid, _: &[u8], _: bool) -> Result<DianResponse, DomainError> {
+    async fn send_event_update_status(
+        &self,
+        _: Uuid,
+        _: &[u8],
+        _: bool,
+    ) -> Result<DianResponse, DomainError> {
         unreachable!()
     }
 }
@@ -65,12 +85,18 @@ impl DianSoapClient for NoSoap {
 struct BrokenDatabase;
 
 fn down<T>() -> Result<T, DomainError> {
-    Err(DomainError::Database("connection to 10.0.0.5:5432 refused (password=hunter2)".into()))
+    Err(DomainError::database(
+        "connection to 10.0.0.5:5432 refused (password=hunter2)",
+    ))
 }
 
 #[async_trait]
 impl DocumentRepository for BrokenDatabase {
-    async fn issue_outbound(&self, _: NewOutboundDocument, _: NewJob) -> Result<IssueOutcome, DomainError> {
+    async fn issue_outbound(
+        &self,
+        _: NewOutboundDocument,
+        _: NewJob,
+    ) -> Result<IssueOutcome, DomainError> {
         down()
     }
     async fn insert_inbound(&self, _: NewInboundDocument) -> Result<bool, DomainError> {
@@ -79,7 +105,11 @@ impl DocumentRepository for BrokenDatabase {
     async fn find_document(&self, _: Uuid) -> Result<Option<Document>, DomainError> {
         down()
     }
-    async fn find_tenant_document(&self, _: Uuid, _: Uuid) -> Result<Option<Document>, DomainError> {
+    async fn find_tenant_document(
+        &self,
+        _: Uuid,
+        _: Uuid,
+    ) -> Result<Option<Document>, DomainError> {
         down()
     }
     async fn find_numbering_range(&self, _: Uuid) -> Result<Option<NumberingRange>, DomainError> {
@@ -151,7 +181,11 @@ fn config() -> ApiConfig {
     }
 }
 
-fn app_with(documents: Arc<dyn DocumentRepository>, health: Arc<dyn HealthProbe>, store: Arc<InMemoryStore>) -> axum::Router {
+fn app_with(
+    documents: Arc<dyn DocumentRepository>,
+    health: Arc<dyn HealthProbe>,
+    store: Arc<InMemoryStore>,
+) -> axum::Router {
     app_with_metrics(documents, health, store, Arc::new(HttpMetrics::default()))
 }
 
@@ -194,7 +228,13 @@ fn invoice(number: i32) -> Value {
     })
 }
 
-async fn send(app: &axum::Router, method: &str, uri: &str, body: Option<Value>, headers: &[(&str, &str)]) -> (StatusCode, Option<String>, Value) {
+async fn send(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+    headers: &[(&str, &str)],
+) -> (StatusCode, Option<String>, Value) {
     let mut request = Request::builder().method(method).uri(uri);
     for (name, value) in headers {
         request = request.header(*name, *value);
@@ -232,7 +272,14 @@ async fn requests_without_valid_api_key_are_rejected() {
     let (app, _) = app();
     let (status, _, _) = send(&app, "POST", "/api/v1/invoices", Some(invoice(1)), &[]).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    let (status, _, _) = send(&app, "POST", "/api/v1/invoices", Some(invoice(1)), &[("Authorization", "Bearer wrong")]).await;
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        Some(invoice(1)),
+        &[("Authorization", "Bearer wrong")],
+    )
+    .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
@@ -241,23 +288,49 @@ async fn invoice_is_accepted_and_idempotent() {
     let (app, store) = app();
     let key = ("Idempotency-Key", "order-77");
 
-    let (status, replayed, first) = send(&app, "POST", "/api/v1/invoices", Some(invoice(1)), &[AUTH, key]).await;
+    let (status, replayed, first) = send(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        Some(invoice(1)),
+        &[AUTH, key],
+    )
+    .await;
     assert_eq!(status, StatusCode::ACCEPTED);
     assert_eq!(replayed, None);
     assert_eq!(first["document_number"], 1);
 
-    let (status, replayed, again) = send(&app, "POST", "/api/v1/invoices", Some(invoice(1)), &[AUTH, key]).await;
+    let (status, replayed, again) = send(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        Some(invoice(1)),
+        &[AUTH, key],
+    )
+    .await;
     assert_eq!(status, StatusCode::ACCEPTED);
     assert_eq!(replayed.as_deref(), Some("true"));
     assert_eq!(again["document_id"], first["document_id"]);
 
     let mut changed = invoice(1);
     changed["customer_name"] = json!("Otro");
-    let (status, _, _) = send(&app, "POST", "/api/v1/invoices", Some(changed), &[AUTH, key]).await;
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        "/api/v1/invoices",
+        Some(changed),
+        &[AUTH, key],
+    )
+    .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     let id: Uuid = first["document_id"].as_str().unwrap().parse().unwrap();
-    assert!(store.document(id).unwrap().payload.get("technical_key").is_none());
+    assert!(store
+        .document(id)
+        .unwrap()
+        .payload
+        .get("technical_key")
+        .is_none());
 }
 
 #[tokio::test]
@@ -265,22 +338,44 @@ async fn business_errors_map_to_4xx() {
     let (app, _) = app();
     let mut foreign = invoice(1);
     foreign["company_nit"] = json!("811111111");
-    assert_eq!(send(&app, "POST", "/api/v1/invoices", Some(foreign), &[AUTH]).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        send(&app, "POST", "/api/v1/invoices", Some(foreign), &[AUTH])
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
 
     assert_eq!(
-        send(&app, "POST", "/api/v1/invoices", Some(invoice(5)), &[AUTH]).await.0,
+        send(&app, "POST", "/api/v1/invoices", Some(invoice(5)), &[AUTH])
+            .await
+            .0,
         StatusCode::UNPROCESSABLE_ENTITY,
         "gap in numbering"
     );
 
     let mut note = invoice(1);
     note["document_type"] = json!("credit_note"); // sin billing_reference, discrepancy ni PIN
-    assert_eq!(send(&app, "POST", "/api/v1/invoices", Some(note), &[AUTH]).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        send(&app, "POST", "/api/v1/invoices", Some(note), &[AUTH])
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
 
     let missing = format!("/api/v1/documents/{}", Uuid::new_v4());
-    assert_eq!(send(&app, "GET", &missing, None, &[AUTH]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        send(&app, "GET", &missing, None, &[AUTH]).await.0,
+        StatusCode::NOT_FOUND
+    );
 
-    let (status, _, _) = send(&app, "POST", "/api/v1/inbound/invoices", Some(json!({ "zip_content": "" })), &[AUTH]).await;
+    let (status, _, _) = send(
+        &app,
+        "POST",
+        "/api/v1/inbound/invoices",
+        Some(json!({ "zip_content": "" })),
+        &[AUTH],
+    )
+    .await;
     assert_eq!(status, StatusCode::NOT_IMPLEMENTED);
 }
 
@@ -296,7 +391,10 @@ async fn document_view_hides_tenant_secrets() {
     let (status, _, created) = send(&app, "POST", "/api/v1/payroll", Some(payroll), &[AUTH]).await;
     assert_eq!(status, StatusCode::ACCEPTED);
 
-    let uri = format!("/api/v1/documents/{}", created["document_id"].as_str().unwrap());
+    let uri = format!(
+        "/api/v1/documents/{}",
+        created["document_id"].as_str().unwrap()
+    );
     let (status, _, document) = send(&app, "GET", &uri, None, &[AUTH]).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(document["status"], "pending");
@@ -319,8 +417,15 @@ async fn infrastructure_failures_return_5xx_without_internal_details() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["status"], "DOWN");
 
-    assert_eq!(send(&app, "GET", "/livez", None, &[]).await.0, StatusCode::OK, "liveness ignores dependencies");
-    assert_eq!(send(&app, "GET", "/readyz", None, &[]).await.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        send(&app, "GET", "/livez", None, &[]).await.0,
+        StatusCode::OK,
+        "liveness ignores dependencies"
+    );
+    assert_eq!(
+        send(&app, "GET", "/readyz", None, &[]).await.0,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
 }
 
 #[tokio::test]
@@ -336,7 +441,10 @@ async fn requests_are_measured_by_route_template_and_status() {
     let missing = format!("/api/v1/documents/{}", Uuid::new_v4());
     send(&app, "GET", &missing, None, &[AUTH]).await;
     send(&app, "GET", &missing, None, &[]).await;
-    assert_eq!(send(&app, "GET", "/readyz", None, &[]).await.0, StatusCode::OK);
+    assert_eq!(
+        send(&app, "GET", "/readyz", None, &[]).await.0,
+        StatusCode::OK
+    );
 
     let mut registry = prometheus_client::registry::Registry::default();
     metrics.register(&mut registry);
@@ -350,7 +458,10 @@ async fn requests_are_measured_by_route_template_and_status() {
     ] {
         assert!(text.contains(expected), "missing {}\n{}", expected, text);
     }
-    assert!(!text.contains(&missing), "concrete URLs must not become labels");
+    assert!(
+        !text.contains(&missing),
+        "concrete URLs must not become labels"
+    );
 }
 
 #[tokio::test]
@@ -366,7 +477,11 @@ async fn responses_carry_request_id_and_are_not_cacheable() {
     let generated = app.clone().oneshot(request(None)).await.unwrap();
     assert!(Uuid::parse_str(generated.headers()["x-request-id"].to_str().unwrap()).is_ok());
     assert_eq!(generated.headers()["cache-control"], "no-store");
-    let propagated = app.clone().oneshot(request(Some("erp-req-42"))).await.unwrap();
+    let propagated = app
+        .clone()
+        .oneshot(request(Some("erp-req-42")))
+        .await
+        .unwrap();
     assert_eq!(propagated.headers()["x-request-id"], "erp-req-42");
 }
 
@@ -382,16 +497,35 @@ async fn tenants_manage_their_webhook_subscriptions() {
     let (status, _, listed) = send(&app, "GET", "/api/v1/webhooks", None, &[AUTH]).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(listed["webhooks"].as_array().unwrap().len(), 1);
-    assert!(!listed.to_string().contains(&secret), "the secret is shown only once");
+    assert!(
+        !listed.to_string().contains(&secret),
+        "the secret is shown only once"
+    );
 
     let internal = json!({ "target_url": "https://169.254.169.254/latest", "event_type": "*" });
-    assert_eq!(send(&app, "POST", "/api/v1/webhooks", Some(internal), &[AUTH]).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        send(&app, "POST", "/api/v1/webhooks", Some(internal), &[AUTH])
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
     let anonymous = json!({ "target_url": "https://erp.example.com/h", "event_type": "*" });
-    assert_eq!(send(&app, "POST", "/api/v1/webhooks", Some(anonymous), &[]).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        send(&app, "POST", "/api/v1/webhooks", Some(anonymous), &[])
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
 
     let uri = format!("/api/v1/webhooks/{}", created["id"].as_str().unwrap());
-    assert_eq!(send(&app, "DELETE", &uri, None, &[AUTH]).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(send(&app, "DELETE", &uri, None, &[AUTH]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        send(&app, "DELETE", &uri, None, &[AUTH]).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(&app, "DELETE", &uri, None, &[AUTH]).await.0,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]
@@ -400,41 +534,123 @@ async fn operators_onboard_tenants_through_the_admin_api() {
     let admin = ("Authorization", "Bearer admin-token-for-tests");
 
     let tenant = json!({ "tax_id": "901234567", "registration_name": "Nuevo SAS", "tax_regime": "48", "reception_email": "fe@nuevo.co" });
-    assert_eq!(send(&app, "POST", "/admin/v1/tenants", Some(tenant.clone()), &[]).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(send(&app, "POST", "/admin/v1/tenants", Some(tenant.clone()), &[AUTH]).await.0, StatusCode::UNAUTHORIZED, "tenant keys are not admin tokens");
-    let (status, _, created) = send(&app, "POST", "/admin/v1/tenants", Some(tenant.clone()), &[admin]).await;
+    assert_eq!(
+        send(&app, "POST", "/admin/v1/tenants", Some(tenant.clone()), &[])
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        send(
+            &app,
+            "POST",
+            "/admin/v1/tenants",
+            Some(tenant.clone()),
+            &[AUTH]
+        )
+        .await
+        .0,
+        StatusCode::UNAUTHORIZED,
+        "tenant keys are not admin tokens"
+    );
+    let (status, _, created) = send(
+        &app,
+        "POST",
+        "/admin/v1/tenants",
+        Some(tenant.clone()),
+        &[admin],
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED);
-    assert_eq!(send(&app, "POST", "/admin/v1/tenants", Some(tenant), &[admin]).await.0, StatusCode::CONFLICT);
+    assert_eq!(
+        send(&app, "POST", "/admin/v1/tenants", Some(tenant), &[admin])
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
     let tenant_id = created["id"].as_str().unwrap().to_string();
 
     let range = json!({
         "document_type": "invoice", "prefix": "FE", "from_number": 1, "to_number": 100, "technical_key": "tk-secret",
         "valid_date_from": (Utc::now() - Duration::days(1)).to_rfc3339(), "valid_date_to": (Utc::now() + Duration::days(365)).to_rfc3339()
     });
-    let (status, _, body) = send(&app, "POST", &format!("/admin/v1/tenants/{}/numbering-ranges", tenant_id), Some(range), &[admin]).await;
+    let (status, _, body) = send(
+        &app,
+        "POST",
+        &format!("/admin/v1/tenants/{}/numbering-ranges", tenant_id),
+        Some(range),
+        &[admin],
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED);
-    assert!(!body.to_string().contains("tk-secret"), "the technical key is not echoed");
+    assert!(
+        !body.to_string().contains("tk-secret"),
+        "the technical key is not echoed"
+    );
 
-    let (status, _, key) = send(&app, "POST", &format!("/admin/v1/tenants/{}/api-keys", tenant_id), Some(json!({ "name": "ERP" })), &[admin]).await;
+    let (status, _, key) = send(
+        &app,
+        "POST",
+        &format!("/admin/v1/tenants/{}/api-keys", tenant_id),
+        Some(json!({ "name": "ERP" })),
+        &[admin],
+    )
+    .await;
     assert_eq!(status, StatusCode::CREATED);
     let bearer = format!("Bearer {}", key["key"].as_str().unwrap());
     let auth = ("Authorization", bearer.as_str());
 
     let mut invoice = invoice(1);
     invoice["company_nit"] = json!("901234567");
-    assert_eq!(send(&app, "POST", "/api/v1/invoices", Some(invoice), &[auth]).await.0, StatusCode::ACCEPTED);
+    assert_eq!(
+        send(&app, "POST", "/api/v1/invoices", Some(invoice), &[auth])
+            .await
+            .0,
+        StatusCode::ACCEPTED
+    );
 
-    let (_, _, keys) = send(&app, "GET", &format!("/admin/v1/tenants/{}/api-keys", tenant_id), None, &[admin]).await;
+    let (_, _, keys) = send(
+        &app,
+        "GET",
+        &format!("/admin/v1/tenants/{}/api-keys", tenant_id),
+        None,
+        &[admin],
+    )
+    .await;
     assert!(!keys.to_string().contains(key["key"].as_str().unwrap()));
-    let revoke = format!("/admin/v1/tenants/{}/api-keys/{}", tenant_id, key["id"].as_str().unwrap());
-    assert_eq!(send(&app, "DELETE", &revoke, None, &[admin]).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(send(&app, "GET", "/api/v1/webhooks", None, &[auth]).await.0, StatusCode::UNAUTHORIZED);
+    let revoke = format!(
+        "/admin/v1/tenants/{}/api-keys/{}",
+        tenant_id,
+        key["id"].as_str().unwrap()
+    );
+    assert_eq!(
+        send(&app, "DELETE", &revoke, None, &[admin]).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        send(&app, "GET", "/api/v1/webhooks", None, &[auth]).await.0,
+        StatusCode::UNAUTHORIZED
+    );
 
     let (status, _, dead) = send(&app, "GET", "/admin/v1/jobs/dead?limit=10", None, &[admin]).await;
-    assert_eq!((status, dead["jobs"].as_array().unwrap().len()), (StatusCode::OK, 0));
+    assert_eq!(
+        (status, dead["jobs"].as_array().unwrap().len()),
+        (StatusCode::OK, 0)
+    );
     let missing = format!("/admin/v1/jobs/{}/retry", Uuid::new_v4());
-    assert_eq!(send(&app, "POST", &missing, None, &[admin]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        send(&app, "POST", &missing, None, &[admin]).await.0,
+        StatusCode::NOT_FOUND
+    );
 
     let actions: Vec<&str> = store.audit_log().iter().map(|e| e.action).collect();
-    assert_eq!(actions, vec!["tenant.created", "numbering_range.created", "api_key.created", "api_key.revoked"]);
+    assert_eq!(
+        actions,
+        vec![
+            "tenant.created",
+            "numbering_range.created",
+            "api_key.created",
+            "api_key.revoked"
+        ]
+    );
 }

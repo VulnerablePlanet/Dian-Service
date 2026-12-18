@@ -23,12 +23,20 @@ fn invalid(message: impl Into<String>) -> DomainError {
 fn text(field: &str, value: &str, max: usize) -> Result<String, DomainError> {
     let value = value.trim();
     if value.is_empty() || value.chars().count() > max {
-        return Err(invalid(format!("{} debe tener entre 1 y {} caracteres", field, max)));
+        return Err(invalid(format!(
+            "{} debe tener entre 1 y {} caracteres",
+            field, max
+        )));
     }
     Ok(value.to_string())
 }
 
-fn audit(action: &'static str, tenant_id: Option<Uuid>, subject_id: Option<Uuid>, details: serde_json::Value) -> AuditEntry {
+fn audit(
+    action: &'static str,
+    tenant_id: Option<Uuid>,
+    subject_id: Option<Uuid>,
+    details: serde_json::Value,
+) -> AuditEntry {
     AuditEntry {
         action,
         tenant_id,
@@ -38,6 +46,7 @@ fn audit(action: &'static str, tenant_id: Option<Uuid>, subject_id: Option<Uuid>
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CreateTenant {
     /// NIT sin puntos ni dígito de verificación.
     pub tax_id: String,
@@ -56,6 +65,7 @@ pub struct IssuedApiKey {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RegisterCertificate {
     /// Ruta KV v2 del secreto con `certificate` y `transit_key` (o `private_key`, legado).
     pub vault_reference_path: String,
@@ -64,6 +74,7 @@ pub struct RegisterCertificate {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RegisterNumberingRange {
     pub document_type: String,
     pub prefix: String,
@@ -98,7 +109,9 @@ impl AdminService {
     pub async fn create_tenant(&self, request: CreateTenant) -> Result<Tenant, DomainError> {
         let tax_id = request.tax_id.trim().to_string();
         if !(5..=15).contains(&tax_id.len()) || !tax_id.chars().all(|c| c.is_ascii_digit()) {
-            return Err(invalid("tax_id debe ser el NIT numerico sin digito de verificacion"));
+            return Err(invalid(
+                "tax_id debe ser el NIT numerico sin digito de verificacion",
+            ));
         }
         let reception_email = text("reception_email", &request.reception_email, 255)?;
         if !reception_email.contains('@') {
@@ -111,7 +124,12 @@ impl AdminService {
             tax_regime: text("tax_regime", &request.tax_regime, 100)?,
             reception_email,
         };
-        let entry = audit("tenant.created", Some(tenant.id), Some(tenant.id), json!({ "tax_id": tax_id }));
+        let entry = audit(
+            "tenant.created",
+            Some(tenant.id),
+            Some(tenant.id),
+            json!({ "tax_id": tax_id }),
+        );
         self.repository.create_tenant(tenant, &entry).await
     }
 
@@ -119,12 +137,23 @@ impl AdminService {
         self.tenant(tenant_id).await
     }
 
-    pub async fn create_api_key(&self, tenant_id: Uuid, name: &str) -> Result<IssuedApiKey, DomainError> {
+    pub async fn create_api_key(
+        &self,
+        tenant_id: Uuid,
+        name: &str,
+    ) -> Result<IssuedApiKey, DomainError> {
         self.tenant(tenant_id).await?;
         let name = text("name", name, 100)?;
         let mut secret = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut secret);
-        let key = format!("{}{}", KEY_PREFIX, secret.iter().map(|b| format!("{:02x}", b)).collect::<String>());
+        let key = format!(
+            "{}{}",
+            KEY_PREFIX,
+            secret
+                .iter()
+                .map(|b| format!("{:02x}", b))
+                .collect::<String>()
+        );
         let record = ApiKeyRecord {
             id: Uuid::new_v4(),
             tenant_id,
@@ -157,14 +186,25 @@ impl AdminService {
 
     pub async fn revoke_api_key(&self, tenant_id: Uuid, key_id: Uuid) -> Result<(), DomainError> {
         let entry = audit("api_key.revoked", Some(tenant_id), Some(key_id), json!({}));
-        if self.repository.revoke_api_key(tenant_id, key_id, &entry).await? {
+        if self
+            .repository
+            .revoke_api_key(tenant_id, key_id, &entry)
+            .await?
+        {
             Ok(())
         } else {
-            Err(DomainError::NotFound(format!("API key {} activa no encontrada", key_id)))
+            Err(DomainError::NotFound(format!(
+                "API key {} activa no encontrada",
+                key_id
+            )))
         }
     }
 
-    pub async fn register_certificate(&self, tenant_id: Uuid, request: RegisterCertificate) -> Result<Certificate, DomainError> {
+    pub async fn register_certificate(
+        &self,
+        tenant_id: Uuid,
+        request: RegisterCertificate,
+    ) -> Result<Certificate, DomainError> {
         self.tenant(tenant_id).await?;
         let path = request.vault_reference_path.trim();
         let valid_path = !path.is_empty()
@@ -173,10 +213,14 @@ impl AdminService {
                 !segment.is_empty()
                     && segment != "."
                     && segment != ".."
-                    && segment.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+                    && segment
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
             });
         if !valid_path {
-            return Err(invalid("vault_reference_path no es una ruta de Vault valida"));
+            return Err(invalid(
+                "vault_reference_path no es una ruta de Vault valida",
+            ));
         }
         if request.expiration_date <= Utc::now() {
             return Err(invalid("El certificado ya esta vencido"));
@@ -195,7 +239,9 @@ impl AdminService {
             Some(certificate.id),
             json!({ "thumbprint": certificate.thumbprint, "expiration_date": certificate.expiration_date }),
         );
-        self.repository.activate_certificate(certificate.clone(), &entry).await?;
+        self.repository
+            .activate_certificate(certificate.clone(), &entry)
+            .await?;
         Ok(certificate)
     }
 
@@ -205,23 +251,29 @@ impl AdminService {
         request: RegisterNumberingRange,
     ) -> Result<NumberingRange, DomainError> {
         self.tenant(tenant_id).await?;
-        let document_type: DocumentType = request
-            .document_type
-            .parse()
-            .map_err(|_| invalid(format!("document_type '{}' no es valido", request.document_type)))?;
+        let document_type: DocumentType = request.document_type.parse().map_err(|_| {
+            invalid(format!(
+                "document_type '{}' no es valido",
+                request.document_type
+            ))
+        })?;
         let prefix = request.prefix.trim().to_string();
         if prefix.len() > 4 || !prefix.chars().all(|c| c.is_ascii_alphanumeric()) {
             return Err(invalid("prefix admite hasta 4 caracteres alfanumericos"));
         }
         if request.from_number < 1 || request.to_number < request.from_number {
-            return Err(invalid("El rango debe cumplir 1 <= from_number <= to_number"));
+            return Err(invalid(
+                "El rango debe cumplir 1 <= from_number <= to_number",
+            ));
         }
         if request.valid_date_from >= request.valid_date_to {
             return Err(invalid("valid_date_from debe ser anterior a valid_date_to"));
         }
         let technical_key = request.technical_key.trim().to_string();
         if document_type == DocumentType::Invoice && technical_key.is_empty() {
-            return Err(invalid("Las facturas requieren la technical_key de la resolucion"));
+            return Err(invalid(
+                "Las facturas requieren la technical_key de la resolucion",
+            ));
         }
         if technical_key.len() > 255 {
             return Err(invalid("technical_key es demasiado larga"));
@@ -255,12 +307,16 @@ impl AdminService {
                 "to_number": range.to_number,
             }),
         );
-        self.repository.add_numbering_range(range.clone(), &entry).await?;
+        self.repository
+            .add_numbering_range(range.clone(), &entry)
+            .await?;
         Ok(range)
     }
 
     pub async fn dead_jobs(&self, limit: i64) -> Result<Vec<DeadJob>, DomainError> {
-        self.repository.list_dead_jobs(limit.clamp(1, MAX_LIST_LIMIT)).await
+        self.repository
+            .list_dead_jobs(limit.clamp(1, MAX_LIST_LIMIT))
+            .await
     }
 
     pub async fn retry_dead_job(&self, job_id: Uuid) -> Result<(), DomainError> {
@@ -268,20 +324,37 @@ impl AdminService {
         if self.repository.retry_dead_job(job_id, &entry).await? {
             Ok(())
         } else {
-            Err(DomainError::NotFound(format!("Trabajo muerto {} no encontrado", job_id)))
+            Err(DomainError::NotFound(format!(
+                "Trabajo muerto {} no encontrado",
+                job_id
+            )))
         }
     }
 
     pub async fn dead_deliveries(&self, limit: i64) -> Result<Vec<DeadDelivery>, DomainError> {
-        self.repository.list_dead_deliveries(limit.clamp(1, MAX_LIST_LIMIT)).await
+        self.repository
+            .list_dead_deliveries(limit.clamp(1, MAX_LIST_LIMIT))
+            .await
     }
 
     pub async fn retry_dead_delivery(&self, delivery_id: Uuid) -> Result<(), DomainError> {
-        let entry = audit("webhook_delivery.retried", None, Some(delivery_id), json!({}));
-        if self.repository.retry_dead_delivery(delivery_id, &entry).await? {
+        let entry = audit(
+            "webhook_delivery.retried",
+            None,
+            Some(delivery_id),
+            json!({}),
+        );
+        if self
+            .repository
+            .retry_dead_delivery(delivery_id, &entry)
+            .await?
+        {
             Ok(())
         } else {
-            Err(DomainError::NotFound(format!("Entrega muerta {} no encontrada", delivery_id)))
+            Err(DomainError::NotFound(format!(
+                "Entrega muerta {} no encontrada",
+                delivery_id
+            )))
         }
     }
 }
@@ -325,25 +398,60 @@ mod tests {
     async fn tenants_get_hashed_api_keys_that_can_be_revoked() {
         let store = Arc::new(InMemoryStore::default());
         let admin = service(&store);
-        let tenant = admin.create_tenant(tenant_request("901234567")).await.unwrap();
-        assert!(matches!(admin.create_tenant(tenant_request("901234567")).await, Err(DomainError::Conflict(_))));
-        assert!(matches!(admin.create_tenant(tenant_request("90.123")).await, Err(DomainError::Validation(_))));
+        let tenant = admin
+            .create_tenant(tenant_request("901234567"))
+            .await
+            .unwrap();
+        assert!(matches!(
+            admin.create_tenant(tenant_request("901234567")).await,
+            Err(DomainError::Conflict(_))
+        ));
+        assert!(matches!(
+            admin.create_tenant(tenant_request("90.123")).await,
+            Err(DomainError::Validation(_))
+        ));
 
-        let issued = admin.create_api_key(tenant.id, "ERP produccion").await.unwrap();
+        let issued = admin
+            .create_api_key(tenant.id, "ERP produccion")
+            .await
+            .unwrap();
         assert!(issued.key.starts_with("dsk_") && issued.key.len() == 4 + 64);
         assert!(issued.key.starts_with(&issued.prefix));
         let listed = admin.list_api_keys(tenant.id).await.unwrap();
-        assert_eq!(listed[0].key_hash, hash(&issued.key), "only the hash is stored");
-        assert!(!serde_json::to_string(&listed).unwrap().contains(&listed[0].key_hash), "hash is not serialized");
+        assert_eq!(
+            listed[0].key_hash,
+            hash(&issued.key),
+            "only the hash is stored"
+        );
+        assert!(
+            !serde_json::to_string(&listed)
+                .unwrap()
+                .contains(&listed[0].key_hash),
+            "hash is not serialized"
+        );
 
-        let found = store.find_by_api_key_hash(&hash(&issued.key)).await.unwrap().unwrap();
+        let found = store
+            .find_by_api_key_hash(&hash(&issued.key))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(found.id, tenant.id);
         admin.revoke_api_key(tenant.id, issued.id).await.unwrap();
-        assert!(store.find_by_api_key_hash(&hash(&issued.key)).await.unwrap().is_none());
-        assert!(matches!(admin.revoke_api_key(tenant.id, issued.id).await, Err(DomainError::NotFound(_))));
+        assert!(store
+            .find_by_api_key_hash(&hash(&issued.key))
+            .await
+            .unwrap()
+            .is_none());
+        assert!(matches!(
+            admin.revoke_api_key(tenant.id, issued.id).await,
+            Err(DomainError::NotFound(_))
+        ));
 
         let actions: Vec<&str> = store.audit_log().iter().map(|e| e.action).collect();
-        assert_eq!(actions, vec!["tenant.created", "api_key.created", "api_key.revoked"]);
+        assert_eq!(
+            actions,
+            vec!["tenant.created", "api_key.created", "api_key.revoked"]
+        );
         assert!(!format!("{:?}", store.audit_log()).contains(&issued.key));
     }
 
@@ -351,14 +459,23 @@ mod tests {
     async fn certificates_replace_the_active_one() {
         let store = Arc::new(InMemoryStore::default());
         let admin = service(&store);
-        let tenant = admin.create_tenant(tenant_request("901234567")).await.unwrap();
+        let tenant = admin
+            .create_tenant(tenant_request("901234567"))
+            .await
+            .unwrap();
         let request = |path: &str, days: i64| RegisterCertificate {
             vault_reference_path: path.into(),
             thumbprint: "AB:CD".into(),
             expiration_date: Utc::now() + Duration::days(days),
         };
-        admin.register_certificate(tenant.id, request("tenants/nuevo/2026", 300)).await.unwrap();
-        let second = admin.register_certificate(tenant.id, request("tenants/nuevo/2027", 600)).await.unwrap();
+        admin
+            .register_certificate(tenant.id, request("tenants/nuevo/2026", 300))
+            .await
+            .unwrap();
+        let second = admin
+            .register_certificate(tenant.id, request("tenants/nuevo/2027", 600))
+            .await
+            .unwrap();
         let active: Vec<_> = store
             .certificates_of(tenant.id)
             .into_iter()
@@ -366,10 +483,18 @@ mod tests {
             .collect();
         assert_eq!(active.len(), 1);
         assert_eq!(active[0].id, second.id);
-        assert!(admin.register_certificate(tenant.id, request("../sys/policy", 300)).await.is_err());
-        assert!(admin.register_certificate(tenant.id, request("tenants/x", -1)).await.is_err());
+        assert!(admin
+            .register_certificate(tenant.id, request("../sys/policy", 300))
+            .await
+            .is_err());
+        assert!(admin
+            .register_certificate(tenant.id, request("tenants/x", -1))
+            .await
+            .is_err());
         assert!(matches!(
-            admin.register_certificate(Uuid::new_v4(), request("tenants/x", 300)).await,
+            admin
+                .register_certificate(Uuid::new_v4(), request("tenants/x", 300))
+                .await,
             Err(DomainError::NotFound(_))
         ));
     }
@@ -378,27 +503,57 @@ mod tests {
     async fn numbering_ranges_are_validated_and_cannot_overlap() {
         let store = Arc::new(InMemoryStore::default());
         let admin = service(&store);
-        let tenant = admin.create_tenant(tenant_request("901234567")).await.unwrap();
-        admin.register_numbering_range(tenant.id, range_request("FE", -1, 365)).await.unwrap();
+        let tenant = admin
+            .create_tenant(tenant_request("901234567"))
+            .await
+            .unwrap();
+        admin
+            .register_numbering_range(tenant.id, range_request("FE", -1, 365))
+            .await
+            .unwrap();
         assert!(matches!(
-            admin.register_numbering_range(tenant.id, range_request("FE", 100, 400)).await,
+            admin
+                .register_numbering_range(tenant.id, range_request("FE", 100, 400))
+                .await,
             Err(DomainError::Conflict(_))
         ));
-        admin.register_numbering_range(tenant.id, range_request("FE", 365, 730)).await.unwrap();
-        admin.register_numbering_range(tenant.id, range_request("SETP", -1, 365)).await.unwrap();
+        admin
+            .register_numbering_range(tenant.id, range_request("FE", 365, 730))
+            .await
+            .unwrap();
+        admin
+            .register_numbering_range(tenant.id, range_request("SETP", -1, 365))
+            .await
+            .unwrap();
 
         let mut no_key = range_request("FV", -1, 10);
         no_key.technical_key = String::new();
-        assert!(admin.register_numbering_range(tenant.id, no_key).await.is_err());
+        assert!(admin
+            .register_numbering_range(tenant.id, no_key)
+            .await
+            .is_err());
         let mut inverted = range_request("FV", 10, 1);
         inverted.technical_key = "tk".into();
-        assert!(admin.register_numbering_range(tenant.id, inverted).await.is_err());
+        assert!(admin
+            .register_numbering_range(tenant.id, inverted)
+            .await
+            .is_err());
         let mut migrated = range_request("FV", -1, 10);
         migrated.last_issued_number = Some(120);
-        assert_eq!(admin.register_numbering_range(tenant.id, migrated).await.unwrap().current_counter, 120);
+        assert_eq!(
+            admin
+                .register_numbering_range(tenant.id, migrated)
+                .await
+                .unwrap()
+                .current_counter,
+            120
+        );
         let mut outside = range_request("FX", -1, 10);
         outside.last_issued_number = Some(9000);
-        assert!(admin.register_numbering_range(tenant.id, outside).await.is_err());
+        assert!(admin
+            .register_numbering_range(tenant.id, outside)
+            .await
+            .is_err());
     }
 
     #[tokio::test]
@@ -406,16 +561,28 @@ mod tests {
         let (store, tenant) = store_with_tenant();
         store.add_range(range(&tenant, DocumentType::Invoice, "FE", 1));
         let issue = crate::issue::IssueService::new(store.clone(), 3);
-        let core_domain::ports::IssueOutcome::Created(doc) =
-            issue.issue_invoice(&tenant, invoice_payload(1), None).await.unwrap()
+        let core_domain::ports::IssueOutcome::Created(doc) = issue
+            .issue_invoice(&tenant, invoice_payload(1), None)
+            .await
+            .unwrap()
         else {
             panic!()
         };
-        let job = store.claim("w", 1, std::time::Duration::from_secs(60)).await.unwrap().remove(0);
+        let job = store
+            .claim("w", 1, std::time::Duration::from_secs(60))
+            .await
+            .unwrap()
+            .remove(0);
         store
             .apply_transition(
-                core_domain::ports::Transition::new(doc.document_id, DocumentStatus::ContingencyPending)
-                    .with_job(core_domain::ports::JobOutcome::Bury(job.id, "DIAN down".into())),
+                core_domain::ports::Transition::new(
+                    doc.document_id,
+                    DocumentStatus::ContingencyPending,
+                )
+                .with_job(core_domain::ports::JobOutcome::Bury(
+                    job.id,
+                    "DIAN down".into(),
+                )),
             )
             .await
             .unwrap();
@@ -426,11 +593,21 @@ mod tests {
         admin.retry_dead_job(job.id).await.unwrap();
         let stored = store.jobs_for(doc.document_id).remove(0);
         assert_eq!((stored.status, stored.attempts), (JobStatus::Queued, 0));
-        assert_eq!(store.document(doc.document_id).unwrap().status, DocumentStatus::Pending);
-        assert!(matches!(admin.retry_dead_job(job.id).await, Err(DomainError::NotFound(_))));
+        assert_eq!(
+            store.document(doc.document_id).unwrap().status,
+            DocumentStatus::Pending
+        );
+        assert!(matches!(
+            admin.retry_dead_job(job.id).await,
+            Err(DomainError::NotFound(_))
+        ));
 
         // Un documento ya aceptado no se retransmite.
-        let job = store.claim("w", 1, std::time::Duration::from_secs(60)).await.unwrap().remove(0);
+        let job = store
+            .claim("w", 1, std::time::Duration::from_secs(60))
+            .await
+            .unwrap()
+            .remove(0);
         store
             .apply_transition(
                 core_domain::ports::Transition::new(doc.document_id, DocumentStatus::DianAccepted)
@@ -438,6 +615,9 @@ mod tests {
             )
             .await
             .unwrap();
-        assert!(matches!(admin.retry_dead_job(job.id).await, Err(DomainError::Conflict(_))));
+        assert!(matches!(
+            admin.retry_dead_job(job.id).await,
+            Err(DomainError::Conflict(_))
+        ));
     }
 }

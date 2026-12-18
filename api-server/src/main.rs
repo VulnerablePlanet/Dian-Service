@@ -1,6 +1,6 @@
 use api_server::config::{optional_env, parsed_env, required_env, ApiConfig};
-use api_server::state::AppState;
 use api_server::metrics::HttpMetrics;
+use api_server::state::AppState;
 use application::admin::AdminService;
 use application::inbound::{InboundService, InboundVerification};
 use application::issue::IssueService;
@@ -23,7 +23,8 @@ async fn main() {
     let db_url = required_env("DATABASE_URL").unwrap_or_else(|e| exit_with(&e));
     let config = ApiConfig::from_env().unwrap_or_else(|e| exit_with(&e));
     let signer_config = SignerConfig::from_env().unwrap_or_else(|e| exit_with(&e.to_string()));
-    let max_connections: u32 = parsed_env("DATABASE_MAX_CONNECTIONS", 10).unwrap_or_else(|e| exit_with(&e));
+    let max_connections: u32 =
+        parsed_env("DATABASE_MAX_CONNECTIONS", 10).unwrap_or_else(|e| exit_with(&e));
     // Verificación de facturas recibidas: requiere xmlsec1 y el bundle de CAs (se comprueba al arrancar).
     let inbound_verification = config.inbound_trusted_ca_pem.as_ref().map(|ca| {
         let mut verifier = XmlSignatureVerifier::new(ca);
@@ -53,14 +54,18 @@ async fn main() {
     let signer = Arc::new(TenantSigner::new(signer_config, store.clone()));
     tracing::info!(signing_mode = ?signer.mode(), "Firma configurada");
     // Los envelopes SOAP se firman (WS-Security) con el certificado del tenant.
-    let soap = Arc::new(DianSoapClientImpl::new(
-        signer.clone(),
-        config.dian_hab_url.clone(),
-        config.dian_prod_url.clone(),
-    ));
+    let soap = Arc::new(
+        DianSoapClientImpl::new(
+            signer.clone(),
+            config.dian_hab_url.clone(),
+            config.dian_prod_url.clone(),
+        )
+        .unwrap_or_else(|e| exit_with(&format!("Failed to initialize SOAP client: {}", e))),
+    );
 
     let metrics = Arc::new(HttpMetrics::default());
-    let mut registry = observability::prometheus_client::registry::Registry::with_prefix("dian_api");
+    let mut registry =
+        observability::prometheus_client::registry::Registry::with_prefix("dian_api");
     metrics.register(&mut registry);
     let metrics_addr = metrics_addr("0.0.0.0:9090").unwrap_or_else(|e| exit_with(&e));
 
@@ -110,7 +115,9 @@ async fn shutdown_signal() {
     };
     #[cfg(unix)]
     let terminate = async {
-        if let Ok(mut signal) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        if let Ok(mut signal) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
             signal.recv().await;
         }
     };

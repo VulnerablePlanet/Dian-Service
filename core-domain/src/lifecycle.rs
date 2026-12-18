@@ -17,7 +17,7 @@ impl DocumentStatus {
             DianRejected => &[Pending, SentDian, ContingencyPending],
             ContingencyPending => &[Pending],
             ProcessingFailed => &[Pending, ContingencyPending],
-            Draft | ContingencySent => &[],
+            Draft | ContingencySent | ReceivedUnverified => &[],
         }
     }
 
@@ -27,7 +27,10 @@ impl DocumentStatus {
 
     /// Estados finales: ningún trabajo automático los vuelve a modificar.
     pub fn is_terminal(self) -> bool {
-        matches!(self, DianAccepted | DianRejected | ProcessingFailed)
+        matches!(
+            self,
+            DianAccepted | DianRejected | ProcessingFailed | ReceivedUnverified
+        )
     }
 }
 
@@ -39,7 +42,12 @@ mod tests {
     fn terminal_states_have_no_outgoing_transitions() {
         for from in DocumentStatus::ALL.iter().filter(|s| s.is_terminal()) {
             for to in DocumentStatus::ALL {
-                assert!(!from.can_transition_to(*to), "{:?} -> {:?} must be forbidden", from, to);
+                assert!(
+                    !from.can_transition_to(*to),
+                    "{:?} -> {:?} must be forbidden",
+                    from,
+                    to
+                );
             }
         }
     }

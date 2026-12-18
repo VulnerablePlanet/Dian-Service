@@ -25,12 +25,14 @@ impl IntoResponse for ApiError {
             ApiError::Unauthorized(msg) => (StatusCode::UNAUTHORIZED, "UNAUTHORIZED", msg),
             ApiError::NotImplemented(msg) => (StatusCode::NOT_IMPLEMENTED, "NOT_IMPLEMENTED", msg),
             ApiError::Domain(error) => match error {
-                DomainError::Validation(msg) => (StatusCode::UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", msg),
+                DomainError::Validation(msg) => {
+                    (StatusCode::UNPROCESSABLE_ENTITY, "VALIDATION_ERROR", msg)
+                }
                 DomainError::Forbidden(msg) => (StatusCode::FORBIDDEN, "FORBIDDEN", msg),
                 DomainError::NotFound(msg) => (StatusCode::NOT_FOUND, "NOT_FOUND", msg),
                 DomainError::Conflict(msg) => (StatusCode::CONFLICT, "CONFLICT", msg),
                 // Errores de infraestructura: el detalle va al log, no al cliente.
-                DomainError::Database(_) | DomainError::Queue(_) => {
+                DomainError::Database { .. } | DomainError::Queue(_) => {
                     tracing::error!(%error, "infrastructure error");
                     (
                         StatusCode::SERVICE_UNAVAILABLE,
@@ -38,7 +40,7 @@ impl IntoResponse for ApiError {
                         "Servicio temporalmente no disponible; reintente mas tarde".to_string(),
                     )
                 }
-                DomainError::Soap(_) => {
+                DomainError::Soap { .. } => {
                     tracing::error!(%error, "DIAN upstream error");
                     (
                         StatusCode::BAD_GATEWAY,
@@ -46,7 +48,7 @@ impl IntoResponse for ApiError {
                         "Error comunicandose con la DIAN; reintente mas tarde".to_string(),
                     )
                 }
-                DomainError::Crypto(_) | DomainError::Internal(_) => {
+                DomainError::Crypto { .. } | DomainError::Internal { .. } => {
                     tracing::error!(%error, "internal error");
                     (
                         StatusCode::INTERNAL_SERVER_ERROR,
@@ -57,6 +59,10 @@ impl IntoResponse for ApiError {
             },
         };
 
-        (status, Json(json!({ "error": { "code": code, "message": message } }))).into_response()
+        (
+            status,
+            Json(json!({ "error": { "code": code, "message": message } })),
+        )
+            .into_response()
     }
 }

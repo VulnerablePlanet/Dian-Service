@@ -14,8 +14,12 @@ use uuid::Uuid;
 
 #[derive(Debug, Error)]
 pub enum DomainError {
-    #[error("Database error: {0}")]
-    Database(String),
+    #[error("database error: {message}")]
+    Database {
+        message: String,
+        #[source]
+        source: Option<Box<dyn std::error::Error + Send + Sync + 'static>>,
+    },
 
     #[error("Entity not found: {0}")]
     NotFound(String),
@@ -30,17 +34,99 @@ pub enum DomainError {
     #[error("Forbidden: {0}")]
     Forbidden(String),
 
-    #[error("Cryptographic signing error: {0}")]
-    Crypto(String),
+    #[error("cryptographic signing error: {message}")]
+    Crypto {
+        message: String,
+        #[source]
+        source: Option<Box<dyn std::error::Error + Send + Sync + 'static>>,
+    },
 
-    #[error("SOAP communication error: {0}")]
-    Soap(String),
+    #[error("SOAP communication error: {message}")]
+    Soap {
+        message: String,
+        #[source]
+        source: Option<Box<dyn std::error::Error + Send + Sync + 'static>>,
+    },
 
     #[error("Queue/Broker error: {0}")]
     Queue(String),
 
-    #[error("Internal/Unexpected error: {0}")]
-    Internal(String),
+    #[error("internal/unexpected error: {message}")]
+    Internal {
+        message: String,
+        #[source]
+        source: Option<Box<dyn std::error::Error + Send + Sync + 'static>>,
+    },
+}
+
+impl DomainError {
+    pub fn database(message: impl Into<String>) -> Self {
+        Self::Database {
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    pub fn database_from(
+        message: impl Into<String>,
+        source: impl std::error::Error + Send + Sync + 'static,
+    ) -> Self {
+        Self::Database {
+            message: message.into(),
+            source: Some(Box::new(source)),
+        }
+    }
+
+    pub fn crypto(message: impl Into<String>) -> Self {
+        Self::Crypto {
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    pub fn crypto_from(
+        message: impl Into<String>,
+        source: impl std::error::Error + Send + Sync + 'static,
+    ) -> Self {
+        Self::Crypto {
+            message: message.into(),
+            source: Some(Box::new(source)),
+        }
+    }
+
+    pub fn soap(message: impl Into<String>) -> Self {
+        Self::Soap {
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    pub fn soap_from(
+        message: impl Into<String>,
+        source: impl std::error::Error + Send + Sync + 'static,
+    ) -> Self {
+        Self::Soap {
+            message: message.into(),
+            source: Some(Box::new(source)),
+        }
+    }
+
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self::Internal {
+            message: message.into(),
+            source: None,
+        }
+    }
+
+    pub fn internal_from(
+        message: impl Into<String>,
+        source: impl std::error::Error + Send + Sync + 'static,
+    ) -> Self {
+        Self::Internal {
+            message: message.into(),
+            source: Some(Box::new(source)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -63,7 +149,10 @@ pub trait TenantRepository: Send + Sync {
 
 #[async_trait]
 pub trait CertificateRepository: Send + Sync {
-    async fn find_active_certificate(&self, tenant_id: Uuid) -> Result<Option<Certificate>, DomainError>;
+    async fn find_active_certificate(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Option<Certificate>, DomainError>;
 }
 
 /// Clave de idempotencia enviada por el cliente y huella del cuerpo de la solicitud.
@@ -178,7 +267,11 @@ pub trait DocumentRepository: Send + Sync {
 
     async fn find_document(&self, id: Uuid) -> Result<Option<Document>, DomainError>;
 
-    async fn find_tenant_document(&self, tenant_id: Uuid, id: Uuid) -> Result<Option<Document>, DomainError>;
+    async fn find_tenant_document(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<Document>, DomainError>;
 
     async fn find_numbering_range(&self, id: Uuid) -> Result<Option<NumberingRange>, DomainError>;
 
@@ -203,12 +296,22 @@ pub trait DocumentRepository: Send + Sync {
 #[async_trait]
 pub trait JobRepository: Send + Sync {
     /// Reclama hasta `limit` trabajos listos (o con lease vencido) para `worker_id`.
-    async fn claim(&self, worker_id: &str, limit: i64, lease: Duration) -> Result<Vec<Job>, DomainError>;
+    async fn claim(
+        &self,
+        worker_id: &str,
+        limit: i64,
+        lease: Duration,
+    ) -> Result<Vec<Job>, DomainError>;
 
     async fn complete(&self, job_id: Uuid) -> Result<(), DomainError>;
 
     /// Reprograma un intento fallido.
-    async fn retry(&self, job_id: Uuid, run_at: DateTime<Utc>, error: &str) -> Result<(), DomainError>;
+    async fn retry(
+        &self,
+        job_id: Uuid,
+        run_at: DateTime<Utc>,
+        error: &str,
+    ) -> Result<(), DomainError>;
 
     /// Devuelve el trabajo a la cola sin consumir el intento (p. ej. circuito abierto).
     async fn release(&self, job_id: Uuid, run_at: DateTime<Utc>) -> Result<(), DomainError>;
@@ -256,8 +359,16 @@ pub trait WebhookRepository: Send + Sync {
     async fn delete_webhook(&self, tenant_id: Uuid, webhook_id: Uuid) -> Result<bool, DomainError>;
 
     /// Reclama hasta `limit` entregas listas (o con lease vencido).
-    async fn claim_deliveries(&self, limit: i64, lease: Duration) -> Result<Vec<WebhookDelivery>, DomainError>;
-    async fn complete_delivery(&self, delivery_id: Uuid, status_code: u16) -> Result<(), DomainError>;
+    async fn claim_deliveries(
+        &self,
+        limit: i64,
+        lease: Duration,
+    ) -> Result<Vec<WebhookDelivery>, DomainError>;
+    async fn complete_delivery(
+        &self,
+        delivery_id: Uuid,
+        status_code: u16,
+    ) -> Result<(), DomainError>;
     async fn retry_delivery(
         &self,
         delivery_id: Uuid,
@@ -265,7 +376,12 @@ pub trait WebhookRepository: Send + Sync {
         error: &str,
         status_code: Option<u16>,
     ) -> Result<(), DomainError>;
-    async fn bury_delivery(&self, delivery_id: Uuid, error: &str, status_code: Option<u16>) -> Result<(), DomainError>;
+    async fn bury_delivery(
+        &self,
+        delivery_id: Uuid,
+        error: &str,
+        status_code: Option<u16>,
+    ) -> Result<(), DomainError>;
 }
 
 /// Operaciones del operador de la plataforma. Cada operación que modifica datos registra su
@@ -273,18 +389,39 @@ pub trait WebhookRepository: Send + Sync {
 #[async_trait]
 pub trait AdminRepository: Send + Sync {
     /// `Conflict` si ya existe un tenant con ese NIT.
-    async fn create_tenant(&self, tenant: NewTenant, audit: &AuditEntry) -> Result<Tenant, DomainError>;
+    async fn create_tenant(
+        &self,
+        tenant: NewTenant,
+        audit: &AuditEntry,
+    ) -> Result<Tenant, DomainError>;
     async fn find_tenant(&self, tenant_id: Uuid) -> Result<Option<Tenant>, DomainError>;
 
-    async fn create_api_key(&self, key: ApiKeyRecord, audit: &AuditEntry) -> Result<(), DomainError>;
+    async fn create_api_key(
+        &self,
+        key: ApiKeyRecord,
+        audit: &AuditEntry,
+    ) -> Result<(), DomainError>;
     async fn list_api_keys(&self, tenant_id: Uuid) -> Result<Vec<ApiKeyRecord>, DomainError>;
     /// `false` si la clave no existe para el tenant o ya estaba revocada.
-    async fn revoke_api_key(&self, tenant_id: Uuid, key_id: Uuid, audit: &AuditEntry) -> Result<bool, DomainError>;
+    async fn revoke_api_key(
+        &self,
+        tenant_id: Uuid,
+        key_id: Uuid,
+        audit: &AuditEntry,
+    ) -> Result<bool, DomainError>;
 
     /// Registra el certificado como el activo del tenant y revoca el anterior.
-    async fn activate_certificate(&self, certificate: Certificate, audit: &AuditEntry) -> Result<(), DomainError>;
+    async fn activate_certificate(
+        &self,
+        certificate: Certificate,
+        audit: &AuditEntry,
+    ) -> Result<(), DomainError>;
     /// `Conflict` si se solapa en vigencia con otro rango del mismo tipo y prefijo.
-    async fn add_numbering_range(&self, range: NumberingRange, audit: &AuditEntry) -> Result<(), DomainError>;
+    async fn add_numbering_range(
+        &self,
+        range: NumberingRange,
+        audit: &AuditEntry,
+    ) -> Result<(), DomainError>;
 
     async fn list_dead_jobs(&self, limit: i64) -> Result<Vec<DeadJob>, DomainError>;
     /// Devuelve a la cola un trabajo muerto (intentos a cero). `false` si no está muerto;
@@ -293,7 +430,11 @@ pub trait AdminRepository: Send + Sync {
 
     async fn list_dead_deliveries(&self, limit: i64) -> Result<Vec<DeadDelivery>, DomainError>;
     /// Devuelve a la cola una entrega muerta. `false` si no está muerta.
-    async fn retry_dead_delivery(&self, delivery_id: Uuid, audit: &AuditEntry) -> Result<bool, DomainError>;
+    async fn retry_dead_delivery(
+        &self,
+        delivery_id: Uuid,
+        audit: &AuditEntry,
+    ) -> Result<bool, DomainError>;
 }
 
 // ---------------------------------------------------------------------------------------
@@ -308,7 +449,11 @@ pub trait CryptoSigner: Send + Sync {
     /// Completa la cabecera WS-Security de un envelope SOAP con el certificado del tenant:
     /// sustituye [`WSSE_SECURITY_PLACEHOLDER`] por `wsu:Timestamp`, `wsse:BinarySecurityToken`
     /// y una `ds:Signature` que cubre el Timestamp y cada elemento que lleve `wsu:Id`.
-    async fn sign_soap_for_tenant(&self, tenant_id: Uuid, envelope: &str) -> Result<String, DomainError>;
+    async fn sign_soap_for_tenant(
+        &self,
+        tenant_id: Uuid,
+        envelope: &str,
+    ) -> Result<String, DomainError>;
 }
 
 /// Resultado de una verificación de firma exitosa.
@@ -330,7 +475,12 @@ pub trait SignatureVerifier: Send + Sync {
 pub trait WebhookSender: Send + Sync {
     /// Envía `body` (JSON) por POST con las cabeceras dadas y devuelve el código HTTP. Un
     /// destino no permitido o un fallo de red es un error.
-    async fn post(&self, url: &str, headers: &[(&str, String)], body: &str) -> Result<u16, DomainError>;
+    async fn post(
+        &self,
+        url: &str,
+        headers: &[(&str, String)],
+        body: &str,
+    ) -> Result<u16, DomainError>;
 }
 
 /// Marcador que el cliente SOAP coloca dentro de `wsse:Security` para que el firmador
@@ -381,4 +531,21 @@ pub trait DianSoapClient: Send + Sync {
         signed_event_zip: &[u8],
         is_hab: bool,
     ) -> Result<DianResponse, DomainError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("root cause")]
+    struct RootCause;
+
+    #[test]
+    fn source_chain_survives_conversion_to_domain_error() {
+        let error = DomainError::database_from("connection failed", RootCause);
+        assert_eq!(error.to_string(), "database error: connection failed");
+        let source = std::error::Error::source(&error).expect("source chain preserved");
+        assert_eq!(source.to_string(), "root cause");
+    }
 }

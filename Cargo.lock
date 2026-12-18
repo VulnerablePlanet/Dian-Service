@@ -448,6 +448,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "core-domain",
+ "quick-xml",
  "reqwest",
  "serde",
  "thiserror 1.0.69",

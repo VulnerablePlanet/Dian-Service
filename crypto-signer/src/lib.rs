@@ -4,8 +4,8 @@ pub mod provider;
 pub mod signer;
 pub mod vault;
 pub mod verify;
-pub mod xades;
 pub mod wssec;
+pub mod xades;
 pub mod xmlutil;
 
 use error::CryptoError;
@@ -59,11 +59,16 @@ mod tests {
     }
 
     fn xmlsec1_available() -> bool {
-        std::process::Command::new("xmlsec1").arg("--version").output().is_ok()
+        std::process::Command::new("xmlsec1")
+            .arg("--version")
+            .output()
+            .is_ok()
     }
 
     async fn signed(cert: &str, key: &str) -> String {
-        sign_document(XML_INPUT, &provider(cert, key), "local").await.unwrap()
+        sign_document(XML_INPUT, &provider(cert, key), "local")
+            .await
+            .unwrap()
     }
 
     #[tokio::test]
@@ -72,8 +77,14 @@ mod tests {
         assert!(!xml.contains("PLACEHOLDER_FOR_SIGNATURE"));
         assert!(xml.contains(xades::ALG_RSA_SHA256));
         assert!(xml.contains(xades::ALG_C14N));
-        assert!(!xml.contains("sha384"), "algorithms must be consistent (SHA-256)");
-        assert!(xml.contains("CN=Dian-Service Test Root CA"), "real issuer name");
+        assert!(
+            !xml.contains("sha384"),
+            "algorithms must be consistent (SHA-256)"
+        );
+        assert!(
+            xml.contains("CN=Dian-Service Test Root CA"),
+            "real issuer name"
+        );
         assert!(xml.contains("<xades:ClaimedRole>supplier</xades:ClaimedRole>"));
         assert!(xml.contains(xades::POLICY_DIGEST_SHA256));
         check_signature_structure(&xml).unwrap();
@@ -82,18 +93,26 @@ mod tests {
     #[tokio::test]
     async fn signature_verifies_with_xmlsec1_against_the_trusted_ca() {
         if !xmlsec1_available() {
-            assert!(std::env::var_os("CI").is_none(), "xmlsec1 is required in CI");
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "xmlsec1 is required in CI"
+            );
             eprintln!("xmlsec1 not installed: skipping independent signature verification");
             return;
         }
         let xml = signed(TEST_CERT_PEM, TEST_KEY_PEM).await;
-        XmlSignatureVerifier::new(fixture("test_ca.pem")).verify(&xml).unwrap();
+        XmlSignatureVerifier::new(fixture("test_ca.pem"))
+            .verify(&xml)
+            .unwrap();
     }
 
     #[tokio::test]
     async fn xmlsec1_rejects_tampering_and_untrusted_signers() {
         if !xmlsec1_available() {
-            assert!(std::env::var_os("CI").is_none(), "xmlsec1 is required in CI");
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "xmlsec1 is required in CI"
+            );
             eprintln!("xmlsec1 not installed: skipping independent signature verification");
             return;
         }
@@ -101,21 +120,36 @@ mod tests {
         let xml = signed(TEST_CERT_PEM, TEST_KEY_PEM).await;
 
         let tampered = xml.replace("<cbc:ID>FE1002</cbc:ID>", "<cbc:ID>FE9999</cbc:ID>");
-        assert!(verifier.verify(&tampered).is_err(), "modified content must fail");
+        assert!(
+            verifier.verify(&tampered).is_err(),
+            "modified content must fail"
+        );
 
         let untrusted = signed(UNTRUSTED_CERT_PEM, UNTRUSTED_KEY_PEM).await;
-        assert!(verifier.verify(&untrusted).is_err(), "signer outside the trusted CA must fail");
-        XmlSignatureVerifier::new(fixture("untrusted_ca.pem")).verify(&untrusted).unwrap();
+        assert!(
+            verifier.verify(&untrusted).is_err(),
+            "signer outside the trusted CA must fail"
+        );
+        XmlSignatureVerifier::new(fixture("untrusted_ca.pem"))
+            .verify(&untrusted)
+            .unwrap();
     }
 
     #[test]
     fn structure_check_rejects_unsigned_partial_and_multiple_signatures() {
         assert!(check_signature_structure("<a/>").is_err());
         let partial = r##"<a xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><b Id="x"/><ds:Signature><ds:SignedInfo><ds:Reference URI="#x"/></ds:SignedInfo></ds:Signature></a>"##;
-        assert!(check_signature_structure(partial).unwrap_err().to_string().contains("whole document"));
+        assert!(check_signature_structure(partial)
+            .unwrap_err()
+            .to_string()
+            .contains("whole document"));
         let whole = r#"<ds:Signature><ds:SignedInfo><ds:Reference URI=""><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"/></ds:Transforms></ds:Reference></ds:SignedInfo></ds:Signature>"#;
-        let double = format!(r#"<a xmlns:ds="http://www.w3.org/2000/09/xmldsig#">{whole}{whole}</a>"#);
-        assert!(check_signature_structure(&double).unwrap_err().to_string().contains("2 signatures"));
+        let double =
+            format!(r#"<a xmlns:ds="http://www.w3.org/2000/09/xmldsig#">{whole}{whole}</a>"#);
+        assert!(check_signature_structure(&double)
+            .unwrap_err()
+            .to_string()
+            .contains("2 signatures"));
     }
 
     #[tokio::test]
@@ -131,7 +165,15 @@ mod tests {
                 Ok(vec![0; 256])
             }
         }
-        assert!(sign_document(XML_INPUT, &BrokenCertificate, "local").await.is_err());
-        assert!(sign_document("<a/>", &self::provider(TEST_CERT_PEM, TEST_KEY_PEM), "local").await.is_err());
+        assert!(sign_document(XML_INPUT, &BrokenCertificate, "local")
+            .await
+            .is_err());
+        assert!(sign_document(
+            "<a/>",
+            &self::provider(TEST_CERT_PEM, TEST_KEY_PEM),
+            "local"
+        )
+        .await
+        .is_err());
     }
 }

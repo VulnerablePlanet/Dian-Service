@@ -4,7 +4,9 @@
 use crypto_signer::provider::LocalCertificateProvider;
 use crypto_signer::sign_document;
 use crypto_signer::verify::XmlSignatureVerifier;
-use ubl_engine::payload::{InvoicePayload, PayrollPayload, SupportDocumentPayload};
+use ubl_engine::payload::{
+    Environment, InvoiceDocumentType, InvoicePayload, PayrollPayload, SupportDocumentPayload,
+};
 
 fn fixture(name: &str) -> String {
     format!("{}/tests/fixtures/{}", env!("CARGO_MANIFEST_DIR"), name)
@@ -33,9 +35,9 @@ fn invoice() -> InvoicePayload {
         net_amount: 100000.0,
         tax_amount: 19000.0,
         total_amount: 119000.0,
-        environment: "2".into(),
+        environment: Environment::Testing,
         technical_key: None,
-        document_type: "invoice".into(),
+        document_type: InvoiceDocumentType::Invoice,
         test_set_id: None,
         lines: None,
         billing_reference: None,
@@ -46,8 +48,15 @@ fn invoice() -> InvoicePayload {
 
 async fn sign_and_verify(name: &str, xml: &str) {
     let signed = sign_document(xml, &provider(), "local").await.unwrap();
-    if std::process::Command::new("xmlsec1").arg("--version").output().is_err() {
-        assert!(std::env::var_os("CI").is_none(), "xmlsec1 is required in CI");
+    if std::process::Command::new("xmlsec1")
+        .arg("--version")
+        .output()
+        .is_err()
+    {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "xmlsec1 is required in CI"
+        );
         eprintln!("xmlsec1 not installed: skipping verification of {}", name);
         return;
     }
@@ -74,7 +83,7 @@ async fn every_document_type_verifies_independently() {
         tax_amount: 19000.0,
         total_amount: 119000.0,
         software_pin: "pin".into(),
-        environment: "2".into(),
+        environment: Environment::Testing,
         lines: None,
     })
     .unwrap();
@@ -94,22 +103,47 @@ async fn every_document_type_verifies_independently() {
         deducido: 60000.0,
         total: 1440000.0,
         software_pin: "pin".into(),
-        environment: "2".into(),
+        environment: Environment::Testing,
     })
     .unwrap();
     sign_and_verify("payroll", &payroll_xml).await;
 
     let (event_xml, _) = ubl_engine::generate_application_response_xml(
-        "EV-1", "2026-10-23", "12:00:00-05:00", "900999888", "Cliente", "31", "900123456",
-        "Emisor", "31", "030", "Acuse de recibo", "FE1002", "cufe", "pin", "2",
+        "EV-1",
+        "2026-10-23",
+        "12:00:00-05:00",
+        "900999888",
+        "Cliente",
+        "31",
+        "900123456",
+        "Emisor",
+        "31",
+        "030",
+        "Acuse de recibo",
+        "FE1002",
+        "cufe",
+        "pin",
+        "2",
     )
     .unwrap();
     sign_and_verify("application response", &event_xml).await;
 
-    let signed_invoice = sign_document(&invoice_xml, &provider(), "local").await.unwrap();
+    let signed_invoice = sign_document(&invoice_xml, &provider(), "local")
+        .await
+        .unwrap();
     let attached = ubl_engine::generate_attached_document_xml(
-        &invoice(), "ATT-1", "2026-10-23", "11:00:00-05:00", "cufe", &signed_invoice, "<ApplicationResponse/>",
+        &invoice(),
+        "ATT-1",
+        "2026-10-23",
+        "11:00:00-05:00",
+        "cufe",
+        &signed_invoice,
+        "<ApplicationResponse/>",
     )
     .unwrap();
-    sign_and_verify("attached document (with embedded signed invoice)", &attached).await;
+    sign_and_verify(
+        "attached document (with embedded signed invoice)",
+        &attached,
+    )
+    .await;
 }

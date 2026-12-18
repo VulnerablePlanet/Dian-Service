@@ -23,7 +23,10 @@ fn resolve_reference(name: &str) -> Option<char> {
         "apos" => Some('\''),
         _ => match name.strip_prefix("#x") {
             Some(hex) => u32::from_str_radix(hex, 16).ok().and_then(char::from_u32),
-            None => name.strip_prefix('#').and_then(|d| d.parse().ok()).and_then(char::from_u32),
+            None => name
+                .strip_prefix('#')
+                .and_then(|d| d.parse().ok())
+                .and_then(char::from_u32),
         },
     }
 }
@@ -39,7 +42,10 @@ impl<'a> XmlDoc<'a> {
         let mut root = None;
         let mut depth = 0usize;
         loop {
-            match reader.read_event().map_err(|e| format!("XML invalido: {}", e))? {
+            match reader
+                .read_event()
+                .map_err(|e| format!("XML invalido: {}", e))?
+            {
                 Event::Start(e) => {
                     if depth == 0 && root.replace(local_name(e.name().as_ref())).is_some() {
                         return Err("XML invalido: mas de un elemento raiz".to_string());
@@ -133,7 +139,8 @@ pub fn tag_content(xml: &str, tag_name: &str) -> Option<String> {
     while let Some(pos) = xml[cursor..].find('<') {
         let tag_start = cursor + pos + 1;
         let tag_rest = &xml[tag_start..];
-        let name_end = tag_rest.find(|c: char| c == ' ' || c == '>' || c == '/' || c.is_whitespace())?;
+        let name_end =
+            tag_rest.find(|c: char| c == ' ' || c == '>' || c == '/' || c.is_whitespace())?;
         let full_tag = &tag_rest[..name_end];
         let local_name = full_tag.rsplit(':').next().unwrap_or(full_tag);
 
@@ -149,7 +156,12 @@ pub fn tag_content(xml: &str, tag_name: &str) -> Option<String> {
 }
 
 /// Contenido de `tag_name` dentro de la primera sección delimitada por `section_start`/`section_end`.
-pub fn tag_in_section(xml: &str, section_start: &str, section_end: &str, tag_name: &str) -> Option<String> {
+pub fn tag_in_section(
+    xml: &str,
+    section_start: &str,
+    section_end: &str,
+    tag_name: &str,
+) -> Option<String> {
     let start = xml.find(section_start)?;
     let end = xml[start..].find(section_end)? + start;
     tag_content(&xml[start..end], tag_name)
@@ -179,9 +191,16 @@ mod tests {
         let xml = r#"<a:Root xmlns:a="urn:a" xmlns:b="urn:b"><b:X><b:Y>1</b:Y></b:X><b:Y>top</b:Y><b:X><b:Z>&lt;Inner a=&quot;1&quot;&gt;&#233;&lt;&#x2f;Inner&gt;<![CDATA[<raw/>]]></b:Z></b:X></a:Root>"#;
         let doc = XmlDoc::parse(xml).unwrap();
         assert_eq!(doc.root(), "Root");
-        assert_eq!(doc.text(&["Root", "Y"]).as_deref(), Some("top"), "path is exact, not a descendant search");
+        assert_eq!(
+            doc.text(&["Root", "Y"]).as_deref(),
+            Some("top"),
+            "path is exact, not a descendant search"
+        );
         assert_eq!(doc.text(&["Root", "X", "Y"]).as_deref(), Some("1"));
-        assert_eq!(doc.text(&["Root", "X", "Z"]).as_deref(), Some(r#"<Inner a="1">é</Inner><raw/>"#));
+        assert_eq!(
+            doc.text(&["Root", "X", "Z"]).as_deref(),
+            Some(r#"<Inner a="1">é</Inner><raw/>"#)
+        );
         assert_eq!(doc.text(&["Root", "Missing"]), None);
     }
 
@@ -195,7 +214,8 @@ mod tests {
 
     #[test]
     fn finds_tags_regardless_of_prefix_and_attributes() {
-        let xml = r#"<a:Root><b:ResponseCode listID="x">02</b:ResponseCode><UUID>abc</UUID></a:Root>"#;
+        let xml =
+            r#"<a:Root><b:ResponseCode listID="x">02</b:ResponseCode><UUID>abc</UUID></a:Root>"#;
         assert_eq!(tag_content(xml, "ResponseCode").as_deref(), Some("02"));
         assert_eq!(tag_content(xml, "UUID").as_deref(), Some("abc"));
         assert_eq!(tag_content(xml, "Missing"), None);
@@ -205,13 +225,28 @@ mod tests {
     fn section_lookup_is_scoped() {
         let xml = "<cac:SenderParty><cbc:CompanyID>1</cbc:CompanyID></cac:SenderParty>\
                    <cac:ReceiverParty><cbc:CompanyID>2</cbc:CompanyID></cac:ReceiverParty>";
-        assert_eq!(tag_in_section(xml, "<cac:ReceiverParty>", "</cac:ReceiverParty>", "CompanyID").as_deref(), Some("2"));
+        assert_eq!(
+            tag_in_section(
+                xml,
+                "<cac:ReceiverParty>",
+                "</cac:ReceiverParty>",
+                "CompanyID"
+            )
+            .as_deref(),
+            Some("2")
+        );
     }
 
     #[test]
     fn splits_document_ids() {
-        assert_eq!(split_document_id("FEV-1002"), Some(("FEV".to_string(), 1002)));
-        assert_eq!(split_document_id("SETP990001"), Some(("SETP".to_string(), 990001)));
+        assert_eq!(
+            split_document_id("FEV-1002"),
+            Some(("FEV".to_string(), 1002))
+        );
+        assert_eq!(
+            split_document_id("SETP990001"),
+            Some(("SETP".to_string(), 990001))
+        );
         assert_eq!(split_document_id("1234"), Some(("".to_string(), 1234)));
         assert_eq!(split_document_id("FEV-ABC"), None);
         assert_eq!(split_document_id("FEV"), None);

@@ -5,11 +5,13 @@ pub mod packaging;
 pub mod payload;
 pub mod templates;
 
-use cufe::{calculate_cufe_cude, calculate_cune, calculate_cuds};
+use cufe::{calculate_cuds, calculate_cufe_cude, calculate_cune};
 use error::UblError;
 use minijinja::context;
 use model::{compute_lines, tax_subtotals, CommercialDocument, PartyData};
-use payload::{InvoicePayload, LinePayload, PayrollPayload, SupportDocumentPayload};
+use payload::{
+    InvoiceDocumentType, InvoicePayload, LinePayload, PayrollPayload, SupportDocumentPayload,
+};
 use rust_decimal::Decimal;
 use templates::engine;
 
@@ -77,14 +79,28 @@ fn commercial_document(input: CommercialInput<'_>) -> Result<CommercialDocument,
 ///   referencia a la factura que corrigen; `technical_key` no interviene.
 ///
 /// Retorna `(xml, cufe_o_cude)`.
-pub fn generate_invoice_xml(payload: &InvoicePayload, technical_key: &str) -> Result<(String, String), UblError> {
+pub fn generate_invoice_xml(
+    payload: &InvoicePayload,
+    technical_key: &str,
+) -> Result<(String, String), UblError> {
     payload.validate()?;
 
-    let (template, customization_id, type_code, uuid_scheme, key) = match payload.document_type.as_str() {
-        "invoice" => ("invoice.xml", "10", "01", "CUFE-SHA384", technical_key),
-        "credit_note" => ("credit_note.xml", "20", "91", "CUDE-SHA384", payload.software_pin.as_deref().unwrap_or_default()),
-        "debit_note" => ("debit_note.xml", "30", "92", "CUDE-SHA384", payload.software_pin.as_deref().unwrap_or_default()),
-        other => return Err(UblError::Validation(format!("Tipo de documento no soportado: {}", other))),
+    let (template, customization_id, type_code, uuid_scheme, key) = match payload.document_type {
+        InvoiceDocumentType::Invoice => ("invoice.xml", "10", "01", "CUFE-SHA384", technical_key),
+        InvoiceDocumentType::CreditNote => (
+            "credit_note.xml",
+            "20",
+            "91",
+            "CUDE-SHA384",
+            payload.software_pin.as_deref().unwrap_or_default(),
+        ),
+        InvoiceDocumentType::DebitNote => (
+            "debit_note.xml",
+            "30",
+            "92",
+            "CUDE-SHA384",
+            payload.software_pin.as_deref().unwrap_or_default(),
+        ),
     };
 
     // CUFE y CUDE comparten fórmula (SHA-384); cambia la clave: técnica o PIN del software.
@@ -104,7 +120,7 @@ pub fn generate_invoice_xml(payload: &InvoicePayload, technical_key: &str) -> Re
         &payload.company_nit,
         &payload.customer_id,
         key,
-        &payload.environment,
+        payload.environment.as_str(),
     );
 
     let document = commercial_document(CommercialInput {
@@ -115,9 +131,13 @@ pub fn generate_invoice_xml(payload: &InvoicePayload, technical_key: &str) -> Re
         id,
         issue_date: &payload.issue_date,
         issue_time: &payload.issue_time,
-        environment: &payload.environment,
+        environment: payload.environment.as_str(),
         supplier: PartyData::new("31", &payload.company_nit, &payload.company_name),
-        customer: PartyData::new(&payload.customer_id_type, &payload.customer_id, &payload.customer_name),
+        customer: PartyData::new(
+            &payload.customer_id_type,
+            &payload.customer_id,
+            &payload.customer_name,
+        ),
         lines: payload.lines.as_deref(),
         net_amount: payload.net_amount,
         tax_amount: payload.tax_amount,
@@ -223,7 +243,7 @@ pub fn generate_payroll_xml(payload: &PayrollPayload) -> Result<(String, String)
         &payload.employee_id,
         "102",
         &payload.software_pin,
-        &payload.environment,
+        payload.environment.as_str(),
     );
 
     let xml = engine().render(
@@ -248,7 +268,9 @@ pub fn generate_payroll_xml(payload: &PayrollPayload) -> Result<(String, String)
 }
 
 /// Genera el XML de Documento Soporte (un `Invoice` con tipo 05) y calcula el CUDS.
-pub fn generate_support_document_xml(payload: &SupportDocumentPayload) -> Result<(String, String), UblError> {
+pub fn generate_support_document_xml(
+    payload: &SupportDocumentPayload,
+) -> Result<(String, String), UblError> {
     payload.validate()?;
 
     // Codigo de impuesto por defecto IVA = "01" (con valor tax_amount) o "00" (sin impuesto)
@@ -266,7 +288,7 @@ pub fn generate_support_document_xml(payload: &SupportDocumentPayload) -> Result
         &payload.seller_nit,
         &payload.buyer_nit,
         &payload.software_pin,
-        &payload.environment,
+        payload.environment.as_str(),
     );
 
     let document = commercial_document(CommercialInput {
@@ -277,7 +299,7 @@ pub fn generate_support_document_xml(payload: &SupportDocumentPayload) -> Result
         id,
         issue_date: &payload.issue_date,
         issue_time: &payload.issue_time,
-        environment: &payload.environment,
+        environment: payload.environment.as_str(),
         supplier: PartyData::new("31", &payload.seller_nit, &payload.seller_name),
         customer: PartyData::new("31", &payload.buyer_nit, &payload.buyer_name),
         lines: payload.lines.as_deref(),
@@ -295,6 +317,7 @@ pub fn generate_support_document_xml(payload: &SupportDocumentPayload) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::payload::Environment;
 
     #[test]
     fn test_generate_invoice_xml_success() {
@@ -312,9 +335,9 @@ mod tests {
             net_amount: 100000.00,
             tax_amount: 19000.00,
             total_amount: 119000.00,
-            environment: "2".to_string(),
+            environment: Environment::Testing,
             technical_key: None,
-            document_type: "invoice".to_string(),
+            document_type: InvoiceDocumentType::Invoice,
             test_set_id: None,
             lines: None,
             billing_reference: None,
@@ -348,9 +371,9 @@ mod tests {
             net_amount: 100000.00,
             tax_amount: 19000.00,
             total_amount: 119000.00,
-            environment: "2".to_string(),
+            environment: Environment::Testing,
             technical_key: None,
-            document_type: "invoice".to_string(),
+            document_type: InvoiceDocumentType::Invoice,
             test_set_id: None,
             lines: None,
             billing_reference: None,
@@ -388,16 +411,16 @@ mod tests {
             "EV1234",
             "2026-05-24",
             "12:00:00-05:00",
-            "900999888", // Sender NIT
-            "Cliente Receptor SAS", // Sender Name
-            "31", // Sender ID Type
-            "900123456", // Receiver NIT
-            "Empresa Emisora SAS", // Receiver Name
-            "31", // Receiver ID Type
-            "030", // Event Code
+            "900999888",                              // Sender NIT
+            "Cliente Receptor SAS",                   // Sender Name
+            "31",                                     // Sender ID Type
+            "900123456",                              // Receiver NIT
+            "Empresa Emisora SAS",                    // Receiver Name
+            "31",                                     // Receiver ID Type
+            "030",                                    // Event Code
             "Acuse de recibo de Factura Electronica", // Event Desc
-            "FE1002", // Parent ID
-            "my_invoice_cufe", // Parent CUFE
+            "FE1002",                                 // Parent ID
+            "my_invoice_cufe",                        // Parent CUFE
             "pin_test",
             "2",
         );
@@ -430,7 +453,7 @@ mod tests {
             deducido: 60000.00,
             total: 1440000.00,
             software_pin: "pin_test".to_string(),
-            environment: "2".to_string(),
+            environment: Environment::Testing,
         };
 
         let result = generate_payroll_xml(&p);
@@ -458,7 +481,7 @@ mod tests {
             tax_amount: 19000.00,
             total_amount: 119000.00,
             software_pin: "pin_test".to_string(),
-            environment: "2".to_string(),
+            environment: Environment::Testing,
             lines: None,
         };
 
@@ -490,9 +513,9 @@ mod tests {
             net_amount: 100000.00,
             tax_amount: 19000.00,
             total_amount: 119000.00,
-            environment: "2".to_string(),
+            environment: Environment::Testing,
             technical_key: None,
-            document_type: "invoice".to_string(),
+            document_type: InvoiceDocumentType::Invoice,
             test_set_id: None,
             lines: None,
             billing_reference: None,

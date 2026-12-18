@@ -16,18 +16,31 @@ pub enum SoapError {
 
     #[error("DIAN processing error: {0}")]
     Dian(String),
+
+    #[error("Invalid DIAN SOAP response: {0}")]
+    InvalidResponse(String),
 }
 
 impl From<SoapError> for core_domain::ports::DomainError {
     fn from(err: SoapError) -> Self {
-        match err {
-            SoapError::Zip(msg) => core_domain::ports::DomainError::Internal(format!("Zip: {}", msg)),
-            SoapError::Http(e) => core_domain::ports::DomainError::Soap(format!("Http network failure: {}", e)),
-            SoapError::Xml(msg) => core_domain::ports::DomainError::Soap(format!("Xml parsing: {}", msg)),
-            SoapError::Fault { code, message } => {
-                core_domain::ports::DomainError::Soap(format!("Soap fault [{}]: {}", code, message))
-            }
-            SoapError::Dian(msg) => core_domain::ports::DomainError::Soap(format!("Dian error: {}", msg)),
+        let message = err.to_string();
+        if matches!(&err, SoapError::Zip(_)) {
+            core_domain::ports::DomainError::internal_from(format!("Zip: {}", message), err)
+        } else {
+            core_domain::ports::DomainError::soap_from(message, err)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn conversion_preserves_the_typed_source() {
+        let error: core_domain::ports::DomainError =
+            SoapError::InvalidResponse("missing StatusCode".into()).into();
+        let source = std::error::Error::source(&error).expect("typed source retained");
+        assert!(source.downcast_ref::<SoapError>().is_some());
     }
 }

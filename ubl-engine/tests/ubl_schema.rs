@@ -8,11 +8,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use ubl_engine::payload::{
-    BillingReferencePayload, DiscrepancyPayload, InvoicePayload, LinePayload, SupportDocumentPayload,
+    BillingReferencePayload, DiscrepancyPayload, Environment, InvoiceDocumentType, InvoicePayload,
+    LinePayload, SupportDocumentPayload,
 };
 
 fn xsd(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/xsd/ubl21/maindoc").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/xsd/ubl21/maindoc")
+        .join(name)
 }
 
 fn xmllint_available() -> bool {
@@ -28,7 +31,11 @@ fn validate(xml: &str, schema: &str) -> Result<(), String> {
     let dir = std::env::temp_dir().join(format!("ubl-xsd-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let file = dir.join(format!("{}-{}.xml", schema, COUNTER.fetch_add(1, Ordering::Relaxed)));
+    let file = dir.join(format!(
+        "{}-{}.xml",
+        schema,
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
     std::fs::write(&file, xml).unwrap();
     let output = Command::new("xmllint")
         .arg("--noout")
@@ -47,7 +54,10 @@ fn validate(xml: &str, schema: &str) -> Result<(), String> {
 macro_rules! require_xmllint {
     () => {
         if !xmllint_available() {
-            assert!(std::env::var_os("CI").is_none(), "xmllint is required in CI");
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "xmllint is required in CI"
+            );
             eprintln!("xmllint not installed: skipping UBL schema validation");
             return;
         }
@@ -69,9 +79,9 @@ pub fn invoice() -> InvoicePayload {
         net_amount: 100000.0,
         tax_amount: 19000.0,
         total_amount: 119000.0,
-        environment: "2".into(),
+        environment: Environment::Testing,
         technical_key: None,
-        document_type: "invoice".into(),
+        document_type: InvoiceDocumentType::Invoice,
         test_set_id: None,
         lines: None,
         billing_reference: None,
@@ -103,7 +113,7 @@ fn support_document_is_valid_ubl() {
         tax_amount: 19000.0,
         total_amount: 119000.0,
         software_pin: "pin".into(),
-        environment: "2".into(),
+        environment: Environment::Testing,
         lines: None,
     };
     let (xml, _) = ubl_engine::generate_support_document_xml(&payload).unwrap();
@@ -114,8 +124,21 @@ fn support_document_is_valid_ubl() {
 fn application_response_is_valid_ubl() {
     require_xmllint!();
     let (xml, _) = ubl_engine::generate_application_response_xml(
-        "EV-1", "2026-10-23", "12:00:00-05:00", "900999888", "Cliente SAS", "31", "900123456",
-        "Empresa Emisora SAS", "31", "030", "Acuse de recibo", "FE1002", "cufe", "pin", "2",
+        "EV-1",
+        "2026-10-23",
+        "12:00:00-05:00",
+        "900999888",
+        "Cliente SAS",
+        "31",
+        "900123456",
+        "Empresa Emisora SAS",
+        "31",
+        "030",
+        "Acuse de recibo",
+        "FE1002",
+        "cufe",
+        "pin",
+        "2",
     )
     .unwrap();
     validate(&xml, "UBL-ApplicationResponse-2.1.xsd").unwrap();
@@ -125,15 +148,26 @@ fn application_response_is_valid_ubl() {
 fn attached_document_is_valid_ubl() {
     require_xmllint!();
     let xml = ubl_engine::generate_attached_document_xml(
-        &invoice(), "ATT-1", "2026-10-23", "11:00:00-05:00", "cufe", "<Invoice/>", "<ApplicationResponse/>",
+        &invoice(),
+        "ATT-1",
+        "2026-10-23",
+        "11:00:00-05:00",
+        "cufe",
+        "<Invoice/>",
+        "<ApplicationResponse/>",
     )
     .unwrap();
     validate(&xml, "UBL-AttachedDocument-2.1.xsd").unwrap();
 }
 
-
 fn line(description: &str, quantity: f64, unit_price: f64, tax_percent: f64) -> LinePayload {
-    LinePayload { description: description.into(), quantity, unit_price, tax_percent, unit_code: None }
+    LinePayload {
+        description: description.into(),
+        quantity,
+        unit_price,
+        tax_percent,
+        unit_code: None,
+    }
 }
 
 /// Factura con varias líneas y tarifas: 2 x 50.000 al 19 % + 1 x 10.000 exento + 0,5 x 3.000 al 5 %.
@@ -153,8 +187,16 @@ fn multi_line_invoice() -> InvoicePayload {
 
 fn note(document_type: &str) -> InvoicePayload {
     InvoicePayload {
-        document_type: document_type.into(),
-        prefix: if document_type == "credit_note" { "NC".into() } else { "ND".into() },
+        document_type: if document_type == "credit_note" {
+            InvoiceDocumentType::CreditNote
+        } else {
+            InvoiceDocumentType::DebitNote
+        },
+        prefix: if document_type == "credit_note" {
+            "NC".into()
+        } else {
+            "ND".into()
+        },
         number: 7,
         net_amount: 10000.0,
         tax_amount: 1900.0,
@@ -165,7 +207,10 @@ fn note(document_type: &str) -> InvoicePayload {
             cufe: "a".repeat(96),
             issue_date: "2026-10-20".into(),
         }),
-        discrepancy: Some(DiscrepancyPayload { code: "1".into(), description: "Devolucion parcial".into() }),
+        discrepancy: Some(DiscrepancyPayload {
+            code: "1".into(),
+            description: "Devolucion parcial".into(),
+        }),
         software_pin: Some("12345".into()),
         ..invoice()
     }
@@ -224,4 +269,3 @@ fn the_validator_rejects_invalid_documents() {
     let error = validate(&broken, "UBL-Invoice-2.1.xsd").unwrap_err();
     assert!(error.contains("InvoiceLine"), "{}", error);
 }
-

@@ -13,11 +13,13 @@ use core_domain::models::{
 };
 use core_domain::numbering::next_number;
 use core_domain::ports::{
-    AdminRepository, CertificateRepository, DocumentRepository, DomainError, HealthProbe, IdempotencyKey,
-    IssueOutcome, IssuedDocument, JobOutcome, JobRepository, NewInboundDocument,
+    AdminRepository, CertificateRepository, DocumentRepository, DomainError, HealthProbe,
+    IdempotencyKey, IssueOutcome, IssuedDocument, JobOutcome, JobRepository, NewInboundDocument,
     NewOutboundDocument, TenantRepository, Transition, WebhookDelivery, WebhookRepository,
 };
-use core_domain::webhooks::{event_for, notification_data, NotifiedDocument, MAX_DELIVERY_ATTEMPTS};
+use core_domain::webhooks::{
+    event_for, notification_data, NotifiedDocument, MAX_DELIVERY_ATTEMPTS,
+};
 use sqlx::postgres::{PgPool, PgRow};
 use sqlx::{Postgres, Row, Transaction};
 use std::str::FromStr;
@@ -27,14 +29,17 @@ use uuid::Uuid;
 /// Migraciones del proyecto (`migrations/`), embebidas en el binario.
 pub static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("../migrations");
 
-const DOCUMENT_COLUMNS: &str = "id, tenant_id, direction, issuer_nit, document_type::text AS document_type, \
+const DOCUMENT_COLUMNS: &str =
+    "id, tenant_id, direction, issuer_nit, document_type::text AS document_type, \
      prefix, document_number, numbering_range_id, cufe_cude, payload, original_xml, signed_xml, \
      pdf_url, status::text AS status, created_at";
 
-const EVENT_COLUMNS: &str = "id, document_id, event_status::text AS event_status, dian_response_code, \
+const EVENT_COLUMNS: &str =
+    "id, document_id, event_status::text AS event_status, dian_response_code, \
      dian_response_message, soap_trace_id, xml_response, created_at";
 
-const RANGE_COLUMNS: &str = "id, tenant_id, document_type::text AS document_type, prefix, from_number, \
+const RANGE_COLUMNS: &str =
+    "id, tenant_id, document_type::text AS document_type, prefix, from_number, \
      to_number, technical_key, valid_date_from, valid_date_to, current_counter";
 
 #[derive(Clone)]
@@ -57,7 +62,8 @@ impl PgStore {
 // ---------------------------------------------------------------------------------------
 
 fn db(e: sqlx::Error) -> DomainError {
-    DomainError::Database(e.to_string())
+    let message = e.to_string();
+    DomainError::database_from(message, e)
 }
 
 fn is_unique_violation(e: &sqlx::Error) -> bool {
@@ -66,10 +72,11 @@ fn is_unique_violation(e: &sqlx::Error) -> bool {
 
 fn parse<T: FromStr>(row: &PgRow, column: &str) -> Result<T, DomainError>
 where
-    T::Err: std::fmt::Display,
+    T::Err: std::fmt::Display + std::error::Error + Send + Sync + 'static,
 {
     let text: String = row.try_get(column).map_err(db)?;
-    T::from_str(&text).map_err(|e| DomainError::Internal(format!("column {}: {}", column, e)))
+    T::from_str(&text)
+        .map_err(|e| DomainError::internal_from(format!("column {}: {}", column, e), e))
 }
 
 fn tenant_from_row(row: &PgRow) -> Result<Tenant, DomainError> {
@@ -171,7 +178,10 @@ async fn insert_job(tx: &mut Transaction<'_, Postgres>, job: &NewJob) -> Result<
     Ok(())
 }
 
-async fn insert_event(tx: &mut Transaction<'_, Postgres>, event: &DianEvent) -> Result<(), DomainError> {
+async fn insert_event(
+    tx: &mut Transaction<'_, Postgres>,
+    event: &DianEvent,
+) -> Result<(), DomainError> {
     sqlx::query(
         "INSERT INTO dian_events (id, document_id, event_status, dian_response_code, dian_response_message, soap_trace_id, xml_response, created_at)
          VALUES ($1, $2, $3::event_status, $4, $5, $6, $7, $8)",
@@ -191,7 +201,11 @@ async fn insert_event(tx: &mut Transaction<'_, Postgres>, event: &DianEvent) -> 
 }
 
 /// Compara la huella de una clave de idempotencia ya registrada con la de la solicitud.
-fn replay(stored_hash: &str, issued: IssuedDocument, key: &IdempotencyKey) -> Result<IssueOutcome, DomainError> {
+fn replay(
+    stored_hash: &str,
+    issued: IssuedDocument,
+    key: &IdempotencyKey,
+) -> Result<IssueOutcome, DomainError> {
     if stored_hash.trim() != key.request_hash {
         return Err(DomainError::Validation(
             "La clave de idempotencia ya se uso con un cuerpo distinto".to_string(),
@@ -252,7 +266,10 @@ impl TenantRepository for PgStore {
 
 #[async_trait]
 impl CertificateRepository for PgStore {
-    async fn find_active_certificate(&self, tenant_id: Uuid) -> Result<Option<Certificate>, DomainError> {
+    async fn find_active_certificate(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Option<Certificate>, DomainError> {
         let row = sqlx::query(
             "SELECT id, tenant_id, vault_reference_path, thumbprint, expiration_date, status::text AS status
              FROM certificates
@@ -377,7 +394,7 @@ impl DocumentRepository for PgStore {
                 return self
                     .find_idempotency(document.tenant_id, key)
                     .await?
-                    .ok_or_else(|| DomainError::Internal("idempotency key vanished".to_string()));
+                    .ok_or_else(|| DomainError::internal("idempotency key vanished"));
             }
         }
 
@@ -410,15 +427,21 @@ impl DocumentRepository for PgStore {
     }
 
     async fn find_document(&self, id: Uuid) -> Result<Option<Document>, DomainError> {
-        let row = sqlx::query(&format!("SELECT {DOCUMENT_COLUMNS} FROM documents WHERE id = $1"))
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db)?;
+        let row = sqlx::query(&format!(
+            "SELECT {DOCUMENT_COLUMNS} FROM documents WHERE id = $1"
+        ))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)?;
         row.as_ref().map(document_from_row).transpose()
     }
 
-    async fn find_tenant_document(&self, tenant_id: Uuid, id: Uuid) -> Result<Option<Document>, DomainError> {
+    async fn find_tenant_document(
+        &self,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<Option<Document>, DomainError> {
         let row = sqlx::query(&format!(
             "SELECT {DOCUMENT_COLUMNS} FROM documents WHERE id = $1 AND tenant_id = $2"
         ))
@@ -431,11 +454,13 @@ impl DocumentRepository for PgStore {
     }
 
     async fn find_numbering_range(&self, id: Uuid) -> Result<Option<NumberingRange>, DomainError> {
-        let row = sqlx::query(&format!("SELECT {RANGE_COLUMNS} FROM numbering_ranges WHERE id = $1"))
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(db)?;
+        let row = sqlx::query(&format!(
+            "SELECT {RANGE_COLUMNS} FROM numbering_ranges WHERE id = $1"
+        ))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(db)?;
         row.as_ref().map(range_from_row).transpose()
     }
 
@@ -565,7 +590,12 @@ impl DocumentRepository for PgStore {
 
 #[async_trait]
 impl JobRepository for PgStore {
-    async fn claim(&self, worker_id: &str, limit: i64, lease: Duration) -> Result<Vec<Job>, DomainError> {
+    async fn claim(
+        &self,
+        worker_id: &str,
+        limit: i64,
+        lease: Duration,
+    ) -> Result<Vec<Job>, DomainError> {
         // Un trabajo cuyo lease venció en su último intento no se vuelve a reclamar: pasa a
         // la cola de mensajes muertos para que no quede en un ciclo de caídas.
         sqlx::query(
@@ -614,7 +644,12 @@ impl JobRepository for PgStore {
         Ok(())
     }
 
-    async fn retry(&self, job_id: Uuid, run_at: DateTime<Utc>, error: &str) -> Result<(), DomainError> {
+    async fn retry(
+        &self,
+        job_id: Uuid,
+        run_at: DateTime<Utc>,
+        error: &str,
+    ) -> Result<(), DomainError> {
         sqlx::query(
             "UPDATE jobs SET status = 'queued', run_at = $2, locked_until = NULL, locked_by = NULL, last_error = $3
              WHERE id = $1",
@@ -643,12 +678,14 @@ impl JobRepository for PgStore {
     }
 
     async fn bury(&self, job_id: Uuid, error: &str) -> Result<(), DomainError> {
-        sqlx::query("UPDATE jobs SET status = 'dead', locked_until = NULL, last_error = $2 WHERE id = $1")
-            .bind(job_id)
-            .bind(error)
-            .execute(&self.pool)
-            .await
-            .map_err(db)?;
+        sqlx::query(
+            "UPDATE jobs SET status = 'dead', locked_until = NULL, last_error = $2 WHERE id = $1",
+        )
+        .bind(job_id)
+        .bind(error)
+        .execute(&self.pool)
+        .await
+        .map_err(db)?;
         Ok(())
     }
 
@@ -691,7 +728,12 @@ impl JobRepository for PgStore {
         .fetch_one(&self.pool)
         .await
         .map_err(db)?;
-        Ok(QueueDepth { ready, scheduled, running, dead })
+        Ok(QueueDepth {
+            ready,
+            scheduled,
+            running,
+            dead,
+        })
     }
 }
 
@@ -749,7 +791,11 @@ impl WebhookRepository for PgStore {
         Ok(result.rows_affected() == 1)
     }
 
-    async fn claim_deliveries(&self, limit: i64, lease: Duration) -> Result<Vec<WebhookDelivery>, DomainError> {
+    async fn claim_deliveries(
+        &self,
+        limit: i64,
+        lease: Duration,
+    ) -> Result<Vec<WebhookDelivery>, DomainError> {
         let rows = sqlx::query(
             "WITH candidates AS (
                  SELECT id FROM webhook_deliveries
@@ -790,7 +836,11 @@ impl WebhookRepository for PgStore {
             .collect()
     }
 
-    async fn complete_delivery(&self, delivery_id: Uuid, status_code: u16) -> Result<(), DomainError> {
+    async fn complete_delivery(
+        &self,
+        delivery_id: Uuid,
+        status_code: u16,
+    ) -> Result<(), DomainError> {
         sqlx::query(
             "UPDATE webhook_deliveries SET status = 'delivered', locked_until = NULL, last_status_code = $2
              WHERE id = $1",
@@ -825,7 +875,12 @@ impl WebhookRepository for PgStore {
         Ok(())
     }
 
-    async fn bury_delivery(&self, delivery_id: Uuid, error: &str, status_code: Option<u16>) -> Result<(), DomainError> {
+    async fn bury_delivery(
+        &self,
+        delivery_id: Uuid,
+        error: &str,
+        status_code: Option<u16>,
+    ) -> Result<(), DomainError> {
         sqlx::query(
             "UPDATE webhook_deliveries
              SET status = 'dead', locked_until = NULL, last_error = $2, last_status_code = $3
@@ -841,7 +896,10 @@ impl WebhookRepository for PgStore {
     }
 }
 
-async fn insert_audit(tx: &mut Transaction<'_, Postgres>, audit: &AuditEntry) -> Result<(), DomainError> {
+async fn insert_audit(
+    tx: &mut Transaction<'_, Postgres>,
+    audit: &AuditEntry,
+) -> Result<(), DomainError> {
     sqlx::query(
         "INSERT INTO admin_audit_log (id, action, tenant_id, subject_id, details) VALUES ($1, $2, $3, $4, $5)",
     )
@@ -878,7 +936,11 @@ fn api_key_from_row(row: &PgRow) -> Result<ApiKeyRecord, DomainError> {
 
 #[async_trait]
 impl AdminRepository for PgStore {
-    async fn create_tenant(&self, tenant: NewTenant, audit: &AuditEntry) -> Result<Tenant, DomainError> {
+    async fn create_tenant(
+        &self,
+        tenant: NewTenant,
+        audit: &AuditEntry,
+    ) -> Result<Tenant, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db)?;
         let row = sqlx::query(
             "INSERT INTO tenants (id, tax_id, registration_name, tax_regime, reception_email)
@@ -910,7 +972,11 @@ impl AdminRepository for PgStore {
         row.as_ref().map(tenant_from_row).transpose()
     }
 
-    async fn create_api_key(&self, key: ApiKeyRecord, audit: &AuditEntry) -> Result<(), DomainError> {
+    async fn create_api_key(
+        &self,
+        key: ApiKeyRecord,
+        audit: &AuditEntry,
+    ) -> Result<(), DomainError> {
         let mut tx = self.pool.begin().await.map_err(db)?;
         sqlx::query(
             "INSERT INTO api_keys (id, tenant_id, name, prefix, key_hash, created_at) VALUES ($1, $2, $3, $4, $5, $6)",
@@ -942,7 +1008,12 @@ impl AdminRepository for PgStore {
         .collect()
     }
 
-    async fn revoke_api_key(&self, tenant_id: Uuid, key_id: Uuid, audit: &AuditEntry) -> Result<bool, DomainError> {
+    async fn revoke_api_key(
+        &self,
+        tenant_id: Uuid,
+        key_id: Uuid,
+        audit: &AuditEntry,
+    ) -> Result<bool, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db)?;
         let revoked = sqlx::query(
             "UPDATE api_keys SET revoked_at = now() WHERE id = $1 AND tenant_id = $2 AND revoked_at IS NULL",
@@ -961,13 +1032,19 @@ impl AdminRepository for PgStore {
         Ok(revoked)
     }
 
-    async fn activate_certificate(&self, certificate: Certificate, audit: &AuditEntry) -> Result<(), DomainError> {
+    async fn activate_certificate(
+        &self,
+        certificate: Certificate,
+        audit: &AuditEntry,
+    ) -> Result<(), DomainError> {
         let mut tx = self.pool.begin().await.map_err(db)?;
-        sqlx::query("UPDATE certificates SET status = 'revoked' WHERE tenant_id = $1 AND status = 'active'")
-            .bind(certificate.tenant_id)
-            .execute(&mut *tx)
-            .await
-            .map_err(db)?;
+        sqlx::query(
+            "UPDATE certificates SET status = 'revoked' WHERE tenant_id = $1 AND status = 'active'",
+        )
+        .bind(certificate.tenant_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db)?;
         sqlx::query(
             "INSERT INTO certificates (id, tenant_id, vault_reference_path, thumbprint, expiration_date, status)
              VALUES ($1, $2, $3, $4, $5, $6::certificate_status)",
@@ -985,7 +1062,11 @@ impl AdminRepository for PgStore {
         tx.commit().await.map_err(db)
     }
 
-    async fn add_numbering_range(&self, range: NumberingRange, audit: &AuditEntry) -> Result<(), DomainError> {
+    async fn add_numbering_range(
+        &self,
+        range: NumberingRange,
+        audit: &AuditEntry,
+    ) -> Result<(), DomainError> {
         let mut tx = self.pool.begin().await.map_err(db)?;
         // Serializa las altas de rangos del mismo tenant para que la comprobación de solape
         // no compita con otra alta concurrente.
@@ -994,7 +1075,9 @@ impl AdminRepository for PgStore {
             .fetch_optional(&mut *tx)
             .await
             .map_err(db)?
-            .ok_or_else(|| DomainError::NotFound(format!("Tenant {} no encontrado", range.tenant_id)))?;
+            .ok_or_else(|| {
+                DomainError::NotFound(format!("Tenant {} no encontrado", range.tenant_id))
+            })?;
         let inserted = sqlx::query(
             "INSERT INTO numbering_ranges (id, tenant_id, document_type, prefix, from_number, to_number, technical_key,
                                            valid_date_from, valid_date_to, current_counter)
@@ -1072,7 +1155,10 @@ impl AdminRepository for PgStore {
         let status: DocumentStatus = parse(&row, "status")?;
         let document_id: Uuid = row.try_get("document_id").map_err(db)?;
         let allowed = match kind {
-            JobKind::Transmit => matches!(status, DocumentStatus::Pending | DocumentStatus::ContingencyPending),
+            JobKind::Transmit => matches!(
+                status,
+                DocumentStatus::Pending | DocumentStatus::ContingencyPending
+            ),
             JobKind::PollStatus => status == DocumentStatus::SentDian,
         };
         if !allowed {
@@ -1127,7 +1213,11 @@ impl AdminRepository for PgStore {
             .collect()
     }
 
-    async fn retry_dead_delivery(&self, delivery_id: Uuid, audit: &AuditEntry) -> Result<bool, DomainError> {
+    async fn retry_dead_delivery(
+        &self,
+        delivery_id: Uuid,
+        audit: &AuditEntry,
+    ) -> Result<bool, DomainError> {
         let mut tx = self.pool.begin().await.map_err(db)?;
         let retried = sqlx::query(
             "UPDATE webhook_deliveries SET status = 'queued', attempts = 0, run_at = now(), locked_until = NULL
@@ -1150,7 +1240,10 @@ impl AdminRepository for PgStore {
 #[async_trait]
 impl HealthProbe for PgStore {
     async fn ping(&self) -> Result<(), DomainError> {
-        sqlx::query("SELECT 1").execute(&self.pool).await.map_err(db)?;
+        sqlx::query("SELECT 1")
+            .execute(&self.pool)
+            .await
+            .map_err(db)?;
         Ok(())
     }
 }

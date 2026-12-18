@@ -75,6 +75,9 @@ text_enum!(DocumentType {
 
 text_enum!(DocumentStatus {
     Draft => "draft",
+    /// Documento recibido aceptado solo para registro: su firma no fue verificada y no debe
+    /// habilitar efectos fiscales ni eventos RADIAN.
+    ReceivedUnverified => "received_unverified",
     Pending => "pending",
     SentDian => "sent_dian",
     DianAccepted => "dian_accepted",
@@ -196,7 +199,12 @@ pub struct DianEvent {
 }
 
 impl DianEvent {
-    pub fn new(document_id: Uuid, event_status: EventStatus, code: &str, message: impl Into<String>) -> Self {
+    pub fn new(
+        document_id: Uuid,
+        event_status: EventStatus,
+        code: &str,
+        message: impl Into<String>,
+    ) -> Self {
         Self {
             id: Uuid::new_v4(),
             document_id,
@@ -228,7 +236,10 @@ mod tests {
     fn text_roundtrip_for_every_variant() {
         for status in DocumentStatus::ALL {
             assert_eq!(status.as_str().parse::<DocumentStatus>().unwrap(), *status);
-            assert_eq!(serde_json::to_string(status).unwrap(), format!("\"{}\"", status.as_str()));
+            assert_eq!(
+                serde_json::to_string(status).unwrap(),
+                format!("\"{}\"", status.as_str())
+            );
         }
         for t in DocumentType::ALL {
             assert_eq!(t.as_str().parse::<DocumentType>().unwrap(), *t);

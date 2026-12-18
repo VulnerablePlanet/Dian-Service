@@ -13,7 +13,10 @@ use std::collections::BTreeMap;
 
 /// Declaraciones de namespace (`prefijo -> URI`; el prefijo vacío es el namespace por
 /// defecto) vigentes en la posición donde aparece `marker`.
-pub fn namespaces_in_scope_at(xml: &str, marker: &str) -> Result<BTreeMap<String, String>, CryptoError> {
+pub fn namespaces_in_scope_at(
+    xml: &str,
+    marker: &str,
+) -> Result<BTreeMap<String, String>, CryptoError> {
     let position = xml
         .find(marker)
         .ok_or_else(|| CryptoError::Xml(format!("marker '{}' not found", marker)))?;
@@ -21,7 +24,10 @@ pub fn namespaces_in_scope_at(xml: &str, marker: &str) -> Result<BTreeMap<String
 }
 
 /// Declaraciones de namespace vigentes en el byte `position` (inicio de un nodo).
-pub fn namespaces_in_scope_before(xml: &str, position: usize) -> Result<BTreeMap<String, String>, CryptoError> {
+pub fn namespaces_in_scope_before(
+    xml: &str,
+    position: usize,
+) -> Result<BTreeMap<String, String>, CryptoError> {
     let mut reader = Reader::from_str(&xml[..position]);
     let mut stack: Vec<Vec<(String, String)>> = Vec::new();
 
@@ -52,7 +58,12 @@ pub fn namespaces_in_scope_before(xml: &str, position: usize) -> Result<BTreeMap
             }
             Ok(Event::Eof) => break,
             Ok(_) => {}
-            Err(e) => return Err(CryptoError::Xml(format!("Invalid XML before signature: {}", e))),
+            Err(e) => {
+                return Err(CryptoError::Xml(format!(
+                    "Invalid XML before signature: {}",
+                    e
+                )))
+            }
         }
     }
 
@@ -75,14 +86,19 @@ pub fn elements_with_prefixed_id(xml: &str) -> Result<Vec<(String, usize, usize)
     let mut depth = 0usize;
     loop {
         let start = reader.buffer_position() as usize;
-        let event = reader.read_event().map_err(|e| CryptoError::Xml(format!("Invalid XML: {}", e)))?;
+        let event = reader
+            .read_event()
+            .map_err(|e| CryptoError::Xml(format!("Invalid XML: {}", e)))?;
         match event {
             Event::Start(ref e) | Event::Empty(ref e) => {
                 let mut id = None;
                 for attribute in e.attributes() {
                     let attribute = attribute.map_err(|e| CryptoError::Xml(e.to_string()))?;
                     let key: &str = attribute.key.as_ref();
-                    if key.split_once(':').is_some_and(|(prefix, local)| local == "Id" && prefix != "xmlns") {
+                    if key
+                        .split_once(':')
+                        .is_some_and(|(prefix, local)| local == "Id" && prefix != "xmlns")
+                    {
                         id = Some(
                             attribute
                                 .normalized_value(quick_xml::XmlVersion::Implicit1_0)
@@ -138,12 +154,20 @@ pub fn with_namespaces(fragment: &str, namespaces: &BTreeMap<String, String>) ->
         }
         declarations.push_str(&format!(" {}=\"{}\"", attribute, escape_attribute(uri)));
     }
-    format!("{}{}{}", &fragment[..name_end], declarations, &fragment[name_end..])
+    format!(
+        "{}{}{}",
+        &fragment[..name_end],
+        declarations,
+        &fragment[name_end..]
+    )
 }
 
 /// Escapa texto para el contenido de un elemento.
 pub fn escape_text(value: &str) -> String {
-    value.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// Escapa texto para el valor de un atributo entre comillas dobles.
@@ -160,7 +184,11 @@ mod tests {
         let xml = r#"<a xmlns="urn:a" xmlns:x="urn:x1"><closed xmlns:y="urn:y"/><b xmlns:x="urn:x2"><c>MARK</c></b></a>"#;
         let scope = namespaces_in_scope_at(xml, "MARK").unwrap();
         assert_eq!(scope.get(""), Some(&"urn:a".to_string()));
-        assert_eq!(scope.get("x"), Some(&"urn:x2".to_string()), "inner declaration wins");
+        assert_eq!(
+            scope.get("x"),
+            Some(&"urn:x2".to_string()),
+            "inner declaration wins"
+        );
         assert!(!scope.contains_key("y"), "sibling scope is closed");
     }
 
@@ -168,7 +196,10 @@ mod tests {
     fn finds_elements_with_prefixed_ids() {
         let xml = r#"<e xmlns:u="urn:u"><a u:Id="A"><b u:Id="B"/></a><c Id="plain"/><d u:Id="D">x</d></e>"#;
         let found = elements_with_prefixed_id(xml).unwrap();
-        let slices: Vec<(&str, &str)> = found.iter().map(|(id, s, e)| (id.as_str(), &xml[*s..*e])).collect();
+        let slices: Vec<(&str, &str)> = found
+            .iter()
+            .map(|(id, s, e)| (id.as_str(), &xml[*s..*e]))
+            .collect();
         assert_eq!(
             slices,
             vec![

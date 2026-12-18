@@ -9,7 +9,9 @@ pub mod state;
 pub mod webhooks;
 
 use crate::events::{receive_inbound_invoice, register_document_event};
-use crate::handlers::{create_invoice, create_payroll, create_support_document, get_document, health_check};
+use crate::handlers::{
+    create_invoice, create_payroll, create_support_document, get_document, health_check,
+};
 use crate::middleware::auth_middleware;
 use crate::state::SharedState;
 use axum::http::{HeaderName, Request};
@@ -18,7 +20,9 @@ use axum::{
     routing::{get, post},
     Router,
 };
-use tower_http::request_id::{MakeRequestUuid, PropagateRequestIdLayer, RequestId, SetRequestIdLayer};
+use tower_http::request_id::{
+    MakeRequestUuid, PropagateRequestIdLayer, RequestId, SetRequestIdLayer,
+};
 use tower_http::trace::{DefaultOnResponse, TraceLayer};
 use tracing::Level;
 
@@ -50,8 +54,14 @@ pub fn router(state: SharedState) -> Router {
         .route("/documents/:id/events", post(register_document_event))
         .route("/payroll", post(create_payroll))
         .route("/support-documents", post(create_support_document))
-        .route("/webhooks", post(webhooks::create_webhook).get(webhooks::list_webhooks))
-        .route("/webhooks/:id", axum::routing::delete(webhooks::delete_webhook))
+        .route(
+            "/webhooks",
+            post(webhooks::create_webhook).get(webhooks::list_webhooks),
+        )
+        .route(
+            "/webhooks/:id",
+            axum::routing::delete(webhooks::delete_webhook),
+        )
         .layer(from_fn_with_state(state.clone(), auth_middleware));
 
     let public_routes = Router::new().route("/health", get(health_check));
@@ -62,7 +72,10 @@ pub fn router(state: SharedState) -> Router {
     }
     router
         .merge(observability::probe_routes(state.health.clone()))
-        .route_layer(from_fn_with_state(state.metrics.clone(), crate::metrics::track))
+        .route_layer(from_fn_with_state(
+            state.metrics.clone(),
+            crate::metrics::track,
+        ))
         .layer(
             TraceLayer::new_for_http()
                 .make_span_with(request_span)

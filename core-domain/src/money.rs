@@ -15,13 +15,19 @@ pub const MAX_SCALE: u32 = 2;
 /// sumo dos decimales.
 pub fn to_amount(field: &str, value: f64) -> Result<Decimal, DomainError> {
     if !value.is_finite() {
-        return Err(DomainError::Validation(format!("El monto '{}' no es un numero valido", field)));
+        return Err(DomainError::Validation(format!(
+            "El monto '{}' no es un numero valido",
+            field
+        )));
     }
     let amount = Decimal::from_str(&value.to_string())
         .map_err(|_| DomainError::Validation(format!("El monto '{}' no es representable", field)))?
         .normalize();
     if amount.is_sign_negative() {
-        return Err(DomainError::Validation(format!("El monto '{}' no puede ser negativo", field)));
+        return Err(DomainError::Validation(format!(
+            "El monto '{}' no puede ser negativo",
+            field
+        )));
     }
     if amount.scale() > MAX_SCALE {
         return Err(DomainError::Validation(format!(
@@ -33,7 +39,11 @@ pub fn to_amount(field: &str, value: f64) -> Result<Decimal, DomainError> {
 }
 
 /// Exige que `expected` sea exactamente igual a `actual`.
-pub fn require_equal(description: &str, expected: Decimal, actual: Decimal) -> Result<(), DomainError> {
+pub fn require_equal(
+    description: &str,
+    expected: Decimal,
+    actual: Decimal,
+) -> Result<(), DomainError> {
     if expected != actual {
         return Err(DomainError::Validation(format!(
             "{}: se esperaba {} pero se recibio {}",
@@ -57,8 +67,14 @@ mod tests {
     #[test]
     fn converts_what_the_client_wrote() {
         assert_eq!(format_amount(to_amount("x", 0.1).unwrap()), "0.10");
-        assert_eq!(format_amount(to_amount("x", 119000.0).unwrap()), "119000.00");
-        assert_eq!(format_amount(to_amount("x", 1234567.89).unwrap()), "1234567.89");
+        assert_eq!(
+            format_amount(to_amount("x", 119000.0).unwrap()),
+            "119000.00"
+        );
+        assert_eq!(
+            format_amount(to_amount("x", 1234567.89).unwrap()),
+            "1234567.89"
+        );
     }
 
     #[test]
@@ -79,7 +95,12 @@ mod tests {
 
     #[test]
     fn require_equal_reports_mismatch() {
-        let err = require_equal("Total", to_amount("t", 119.0).unwrap(), to_amount("t", 5.0).unwrap()).unwrap_err();
+        let err = require_equal(
+            "Total",
+            to_amount("t", 119.0).unwrap(),
+            to_amount("t", 5.0).unwrap(),
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("119.00"));
     }
 }

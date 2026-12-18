@@ -16,7 +16,7 @@ use base64::Engine;
 use ring::rand::SystemRandom;
 use ring::signature::{RsaKeyPair, RSA_PKCS1_SHA256};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use x509_cert::der::Decode;
 
@@ -63,15 +63,20 @@ fn parse_private_key(pem: &str) -> Result<RsaKeyPair, CryptoError> {
 
 fn sign_in_process(key: &RsaKeyPair, data: &[u8]) -> Result<Vec<u8>, CryptoError> {
     let mut signature = vec![0u8; key.public().modulus_len()];
-    key.sign(&RSA_PKCS1_SHA256, &SystemRandom::new(), data, &mut signature)
-        .map_err(|_| CryptoError::Signing("RSA signing failed".to_string()))?;
+    key.sign(
+        &RSA_PKCS1_SHA256,
+        &SystemRandom::new(),
+        data,
+        &mut signature,
+    )
+    .map_err(|_| CryptoError::Signing("RSA signing failed".to_string()))?;
     Ok(signature)
 }
 
 /// Par local en memoria (desarrollo y pruebas).
 pub struct LocalCertificateProvider {
     certificate: String,
-    key: RsaKeyPair,
+    key: Arc<RsaKeyPair>,
 }
 
 impl LocalCertificateProvider {
@@ -80,7 +85,7 @@ impl LocalCertificateProvider {
     pub fn from_pem(certificate_pem: String, private_key_pem: String) -> Result<Self, CryptoError> {
         Ok(Self {
             certificate: certificate_from_pem(&certificate_pem)?,
-            key: parse_private_key(&private_key_pem)?,
+            key: Arc::new(parse_private_key(&private_key_pem)?),
         })
     }
 }
@@ -92,15 +97,18 @@ impl CertificateProvider for LocalCertificateProvider {
     }
 
     async fn sign_rsa_sha256(&self, _key_ref: &str, data: &[u8]) -> Result<Vec<u8>, CryptoError> {
-        sign_in_process(&self.key, data)
+        let key = Arc::clone(&self.key);
+        let data = data.to_vec();
+        tokio::task::spawn_blocking(move || sign_in_process(&key, &data))
+            .await
+            .map_err(|e| CryptoError::Signing(format!("RSA signing task failed: {}", e)))?
     }
 }
 
 fn secret_field<'a>(secret: &'a serde_json::Value, field: &str) -> Result<&'a str, CryptoError> {
-    secret
-        .get(field)
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| CryptoError::Provider(format!("Field '{}' not found in Vault secret", field)))
+    secret.get(field).and_then(|v| v.as_str()).ok_or_else(|| {
+        CryptoError::Provider(format!("Field '{}' not found in Vault secret", field))
+    })
 }
 
 /// Legado: certificado y llave privada en el mismo secreto KV v2 (`certificate`,
@@ -118,12 +126,18 @@ impl VaultKvKeyProvider {
 #[async_trait]
 impl CertificateProvider for VaultKvKeyProvider {
     async fn get_certificate(&self, key_ref: &str) -> Result<String, CryptoError> {
-        certificate_from_pem(secret_field(&self.client.read_secret(key_ref).await?, "certificate")?)
+        certificate_from_pem(secret_field(
+            &self.client.read_secret(key_ref).await?,
+            "certificate",
+        )?)
     }
 
     async fn sign_rsa_sha256(&self, key_ref: &str, data: &[u8]) -> Result<Vec<u8>, CryptoError> {
         let secret = self.client.read_secret(key_ref).await?;
-        sign_in_process(&parse_private_key(secret_field(&secret, "private_key")?)?, data)
+        sign_in_process(
+            &parse_private_key(secret_field(&secret, "private_key")?)?,
+            data,
+        )
     }
 }
 
@@ -181,7 +195,9 @@ impl CertificateProvider for VaultTransitProvider {
 
     async fn sign_rsa_sha256(&self, key_ref: &str, data: &[u8]) -> Result<Vec<u8>, CryptoError> {
         let identity = self.identity(key_ref).await?;
-        self.client.transit_sign_pkcs1_sha256(&identity.transit_key, data).await
+        self.client
+            .transit_sign_pkcs1_sha256(&identity.transit_key, data)
+            .await
     }
 }
 
@@ -194,21 +210,37 @@ mod tests {
 
     #[test]
     fn local_provider_validates_its_inputs() {
-        assert!(LocalCertificateProvider::from_pem(TEST_CERT_PEM.into(), TEST_KEY_PEM.into()).is_ok());
-        assert!(LocalCertificateProvider::from_pem("cert_dummy".into(), TEST_KEY_PEM.into()).is_err());
-        assert!(LocalCertificateProvider::from_pem(TEST_KEY_PEM.into(), TEST_KEY_PEM.into()).is_err());
-        assert!(LocalCertificateProvider::from_pem(TEST_CERT_PEM.into(), TEST_CERT_PEM.into()).is_err());
+        assert!(
+            LocalCertificateProvider::from_pem(TEST_CERT_PEM.into(), TEST_KEY_PEM.into()).is_ok()
+        );
+        assert!(
+            LocalCertificateProvider::from_pem("cert_dummy".into(), TEST_KEY_PEM.into()).is_err()
+        );
+        assert!(
+            LocalCertificateProvider::from_pem(TEST_KEY_PEM.into(), TEST_KEY_PEM.into()).is_err()
+        );
+        assert!(
+            LocalCertificateProvider::from_pem(TEST_CERT_PEM.into(), TEST_CERT_PEM.into()).is_err()
+        );
     }
 
     /// La firma de `ring` es PKCS#1 v1.5 estándar: OpenSSL la verifica con la llave pública
     /// del certificado.
     #[tokio::test]
     async fn signatures_verify_with_openssl() {
-        if std::process::Command::new("openssl").arg("version").output().is_err() {
+        if std::process::Command::new("openssl")
+            .arg("version")
+            .output()
+            .is_err()
+        {
             return;
         }
-        let provider = LocalCertificateProvider::from_pem(TEST_CERT_PEM.into(), TEST_KEY_PEM.into()).unwrap();
-        let signature = provider.sign_rsa_sha256("local", b"datos firmados").await.unwrap();
+        let provider =
+            LocalCertificateProvider::from_pem(TEST_CERT_PEM.into(), TEST_KEY_PEM.into()).unwrap();
+        let signature = provider
+            .sign_rsa_sha256("local", b"datos firmados")
+            .await
+            .unwrap();
         let dir = std::env::temp_dir().join(format!("provider-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("data"), b"datos firmados").unwrap();
@@ -229,6 +261,10 @@ mod tests {
             .output()
             .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
-        assert!(verified.status.success(), "{}", String::from_utf8_lossy(&verified.stdout));
+        assert!(
+            verified.status.success(),
+            "{}",
+            String::from_utf8_lossy(&verified.stdout)
+        );
     }
 }

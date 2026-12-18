@@ -26,7 +26,8 @@ pub use prometheus_client;
 /// ausencia) produce una línea JSON por evento, con los campos de los spans activos.
 /// `RUST_LOG` define el filtro; si falta, se usa `default_filter`.
 pub fn init_tracing(default_filter: &str) {
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_filter));
     let text = std::env::var("LOG_FORMAT").is_ok_and(|v| v.eq_ignore_ascii_case("text"));
     let registry = Subscribers::default().with(filter);
     if text {
@@ -69,7 +70,11 @@ async fn readyz(State(health): State<Arc<dyn HealthProbe>>) -> Response {
         Ok(()) => (StatusCode::OK, Json(status_body("READY"))).into_response(),
         Err(error) => {
             tracing::warn!(%error, "readiness check failed");
-            (StatusCode::SERVICE_UNAVAILABLE, Json(status_body("NOT_READY"))).into_response()
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(status_body("NOT_READY")),
+            )
+                .into_response()
         }
     }
 }
@@ -98,7 +103,9 @@ pub async fn serve(
     shutdown: impl std::future::Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    axum::serve(listener, router).with_graceful_shutdown(shutdown).await
+    axum::serve(listener, router)
+        .with_graceful_shutdown(shutdown)
+        .await
 }
 
 #[cfg(test)]
@@ -119,7 +126,7 @@ mod tests {
             if self.0 {
                 Ok(())
             } else {
-                Err(DomainError::Database("down".into()))
+                Err(DomainError::database("down"))
             }
         }
     }
@@ -136,14 +143,21 @@ mod tests {
             .get(header::CONTENT_TYPE)
             .map(|v| v.to_str().unwrap().to_string());
         let body = response.into_body().collect().await.unwrap().to_bytes();
-        (status, String::from_utf8(body.to_vec()).unwrap(), content_type)
+        (
+            status,
+            String::from_utf8(body.to_vec()).unwrap(),
+            content_type,
+        )
     }
 
     #[tokio::test]
     async fn readiness_reflects_dependencies_and_liveness_does_not() {
         let down: Router = probe_routes(Arc::new(Probe(false)));
         assert_eq!(get(&down, "/livez").await.0, StatusCode::OK);
-        assert_eq!(get(&down, "/readyz").await.0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            get(&down, "/readyz").await.0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
         let up: Router = probe_routes(Arc::new(Probe(true)));
         assert_eq!(get(&up, "/readyz").await.0, StatusCode::OK);
     }
@@ -157,7 +171,9 @@ mod tests {
         let router: Router = metrics_routes(Arc::new(registry));
         let (status, body, content_type) = get(&router, "/metrics").await;
         assert_eq!(status, StatusCode::OK);
-        assert!(content_type.unwrap().starts_with("application/openmetrics-text"));
+        assert!(content_type
+            .unwrap()
+            .starts_with("application/openmetrics-text"));
         assert!(body.contains("demo_events_total 1"), "{}", body);
         assert!(body.trim_end().ends_with("# EOF"));
     }

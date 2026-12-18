@@ -13,7 +13,9 @@ use crate::c14n::canonicalize_xml_exclusive;
 use crate::error::CryptoError;
 use crate::provider::CertificateProvider;
 use crate::xades::{ALG_RSA_SHA256, ALG_SHA256, NS_DS};
-use crate::xmlutil::{elements_with_prefixed_id, namespaces_in_scope_at, namespaces_in_scope_before, with_namespaces};
+use crate::xmlutil::{
+    elements_with_prefixed_id, namespaces_in_scope_at, namespaces_in_scope_before, with_namespaces,
+};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use chrono::{Duration, SecondsFormat, Utc};
@@ -22,9 +24,12 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 pub const ALG_EXC_C14N: &str = "http://www.w3.org/2001/10/xml-exc-c14n#";
-pub const NS_WSSE: &str = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd";
-pub const NS_WSU: &str = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd";
-const X509_TOKEN_TYPE: &str = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-x509-token-profile-1.0#X509v3";
+pub const NS_WSSE: &str =
+    "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd";
+pub const NS_WSU: &str =
+    "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd";
+const X509_TOKEN_TYPE: &str =
+    "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-x509-token-profile-1.0#X509v3";
 const BASE64_ENCODING: &str =
     "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary";
 
@@ -100,8 +105,11 @@ pub async fn sign_soap_envelope(
     );
     let mut signature_scope = scope.clone();
     signature_scope.insert("ds".to_string(), NS_DS.to_string());
-    let signed_info_c14n = canonicalize_xml_exclusive(&with_namespaces(&signed_info, &signature_scope), &[])?;
-    let signature_value = provider.sign_rsa_sha256(key_ref, signed_info_c14n.as_bytes()).await?;
+    let signed_info_c14n =
+        canonicalize_xml_exclusive(&with_namespaces(&signed_info, &signature_scope), &[])?;
+    let signature_value = provider
+        .sign_rsa_sha256(key_ref, signed_info_c14n.as_bytes())
+        .await?;
 
     let signature = format!(
         concat!(
@@ -142,22 +150,28 @@ mod tests {
                 r#"<wsse:Security soap:mustUnderstand="true">{}</wsse:Security>"#,
                 r#"<wsa:Action>http://wcf.dian.colombia/IWcfDianCustomerServices/GetStatus</wsa:Action>"#,
                 r#"<wsa:To wsu:Id="id-To">https://vpfe-hab.dian.gov.co/WcfDianCustomerServices.svc</wsa:To>"#,
-                r#"</soap:Header><soap:Body><wcf:GetStatus><wcf:trackId>abc &amp; def</wcf:trackId></wcf:GetStatus></soap:Body></soap:Envelope>"#
+                r#"</soap:Header><soap:Body wsu:Id="id-Body"><wcf:GetStatus><wcf:trackId>abc &amp; def</wcf:trackId></wcf:GetStatus></soap:Body></soap:Envelope>"#
             ),
             NS_WSSE, NS_WSU, WSSE_SECURITY_PLACEHOLDER
         )
     }
 
     async fn signed() -> String {
-        let provider = LocalCertificateProvider::from_pem(TEST_CERT_PEM.into(), TEST_KEY_PEM.into()).unwrap();
-        sign_soap_envelope(&envelope(), &provider, "local").await.unwrap()
+        let provider =
+            LocalCertificateProvider::from_pem(TEST_CERT_PEM.into(), TEST_KEY_PEM.into()).unwrap();
+        sign_soap_envelope(&envelope(), &provider, "local")
+            .await
+            .unwrap()
     }
 
     /// Verifica con xmlsec1 usando `cert` como clave pública (la firma referencia el token
     /// por `SecurityTokenReference`, que xmlsec1 no resuelve por sí mismo).
     fn xmlsec1_verify(xml: &str, cert: &str) -> Option<bool> {
         if Command::new("xmlsec1").arg("--version").output().is_err() {
-            assert!(std::env::var_os("CI").is_none(), "xmlsec1 is required in CI");
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "xmlsec1 is required in CI"
+            );
             eprintln!("xmlsec1 not installed: skipping WS-Security verification");
             return None;
         }
@@ -175,6 +189,8 @@ mod tests {
             .arg("http://www.w3.org/2005/08/addressing:To")
             .arg("--id-attr:Id")
             .arg(format!("{}:Timestamp", NS_WSU))
+            .arg("--id-attr:Id")
+            .arg("http://www.w3.org/2003/05/soap-envelope:Body")
             .arg(dir.join("envelope.xml"))
             .output()
             .unwrap();
@@ -192,11 +208,22 @@ mod tests {
         assert!(xml.contains("<wsu:Timestamp wsu:Id=\"TS-"));
         assert!(xml.contains("<wsse:BinarySecurityToken"));
         assert!(xml.contains(r##"<ds:Reference URI="#id-To">"##));
+        assert!(xml.contains(r##"<ds:Reference URI="#id-Body">"##));
         assert!(xml.contains(r##"<ds:Reference URI="#TS-"##));
-        assert_eq!(xml.matches("<ds:Reference ").count(), 2, "the token itself is not signed");
+        assert_eq!(
+            xml.matches("<ds:Reference ").count(),
+            3,
+            "To, Body and Timestamp are signed; the token itself is not signed"
+        );
         assert!(xml.contains(ALG_EXC_C14N) && xml.contains(ALG_RSA_SHA256));
-        let certificate: String = TEST_CERT_PEM.lines().filter(|l| !l.starts_with("-----")).collect();
-        assert!(xml.contains(&certificate), "the tenant certificate travels as the token");
+        let certificate: String = TEST_CERT_PEM
+            .lines()
+            .filter(|l| !l.starts_with("-----"))
+            .collect();
+        assert!(
+            xml.contains(&certificate),
+            "the tenant certificate travels as the token"
+        );
     }
 
     #[tokio::test]
@@ -213,19 +240,33 @@ mod tests {
         let mut replayed = xml.clone();
         replayed.replace_range(created_at..created_at + 4, "2001");
         assert_ne!(xmlsec1_verify(&replayed, TEST_CERT_PEM), Some(true));
+
+        let body_tampered = xml.replace(
+            "<wcf:trackId>abc &amp; def</wcf:trackId>",
+            "<wcf:trackId>other</wcf:trackId>",
+        );
+        assert_ne!(xmlsec1_verify(&body_tampered, TEST_CERT_PEM), Some(true));
     }
 
     #[tokio::test]
     async fn signature_does_not_verify_with_another_key() {
-        assert_ne!(xmlsec1_verify(&signed().await, UNTRUSTED_CERT_PEM), Some(true));
+        assert_ne!(
+            xmlsec1_verify(&signed().await, UNTRUSTED_CERT_PEM),
+            Some(true)
+        );
     }
 
     #[tokio::test]
     async fn rejects_envelopes_without_placeholder_or_namespaces() {
-        let provider = LocalCertificateProvider::from_pem(TEST_CERT_PEM.into(), TEST_KEY_PEM.into()).unwrap();
+        let provider =
+            LocalCertificateProvider::from_pem(TEST_CERT_PEM.into(), TEST_KEY_PEM.into()).unwrap();
         let no_placeholder = envelope().replace(WSSE_SECURITY_PLACEHOLDER, "");
-        assert!(sign_soap_envelope(&no_placeholder, &provider, "local").await.is_err());
+        assert!(sign_soap_envelope(&no_placeholder, &provider, "local")
+            .await
+            .is_err());
         let no_wsu = envelope().replace(&format!(r#" xmlns:wsu="{}""#, NS_WSU), "");
-        assert!(sign_soap_envelope(&no_wsu, &provider, "local").await.is_err());
+        assert!(sign_soap_envelope(&no_wsu, &provider, "local")
+            .await
+            .is_err());
     }
 }

@@ -1,7 +1,9 @@
 [package]
 name = "observability"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
 core-domain = { path = "../core-domain" }
@@ -13,6 +15,9 @@ prometheus-client = { workspace = true }
 
 [dev-dependencies]
 core-domain = { path = "../core-domain", features = ["testing"] }
-tower = { version = "0.5", features = ["util"] }
-http-body-util = "0.1"
+tower = { workspace = true }
+http-body-util = { workspace = true }
 async-trait = { workspace = true }
+
+[lints]
+workspace = true

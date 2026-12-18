@@ -1,7 +1,9 @@
 [package]
 name = "ubl-engine"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
 
 [dependencies]
 core-domain = { path = "../core-domain" }
@@ -12,3 +14,6 @@ minijinja = { workspace = true }
 thiserror = { workspace = true }
 rust_decimal = { workspace = true }
 zip = { workspace = true }
+
+[lints]
+workspace = true

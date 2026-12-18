@@ -66,13 +66,22 @@ mod tests {
 
     #[test]
     fn first_number_starts_at_from_number() {
-        assert_eq!(next_number(&range(5000, 6000, 0), None, Utc::now()).unwrap(), 5000);
+        assert_eq!(
+            next_number(&range(5000, 6000, 0), None, Utc::now()).unwrap(),
+            5000
+        );
     }
 
     #[test]
     fn continues_after_counter() {
-        assert_eq!(next_number(&range(1, 100, 41), None, Utc::now()).unwrap(), 42);
-        assert_eq!(next_number(&range(1, 100, 41), Some(42), Utc::now()).unwrap(), 42);
+        assert_eq!(
+            next_number(&range(1, 100, 41), None, Utc::now()).unwrap(),
+            42
+        );
+        assert_eq!(
+            next_number(&range(1, 100, 41), Some(42), Utc::now()).unwrap(),
+            42
+        );
     }
 
     #[test]

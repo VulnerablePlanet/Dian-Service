@@ -19,6 +19,9 @@ pub fn xml_escape(value: &str) -> String {
 /// Identificador `wsu:Id` de `wsa:To`: el firmador cubre con la firma WS-Security todo
 /// elemento que lleve `wsu:Id`.
 pub const TO_ID: &str = "id-To";
+/// Identificador `wsu:Id` de `soap:Body`. La firma WS-Security debe cubrir la carga útil,
+/// no solo la cabecera de direccionamiento y el timestamp.
+pub const BODY_ID: &str = "id-Body";
 
 /// Construye un SOAP Envelope v1.2 con WS-Addressing y una cabecera `wsse:Security` vacía
 /// (con [`WSSE_SECURITY_PLACEHOLDER`]) que el firmador completa con el Timestamp, el
@@ -31,11 +34,12 @@ pub fn build_soap_envelope(action: &str, to_url: &str, body_content: &str) -> St
             r#"xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd">"#,
             r#"<soap:Header><wsse:Security soap:mustUnderstand="true">{security}</wsse:Security>"#,
             r#"<wsa:Action>{action}</wsa:Action><wsa:To wsu:Id="{to_id}">{to}</wsa:To></soap:Header>"#,
-            r#"<soap:Body>{body}</soap:Body></soap:Envelope>"#
+            r#"<soap:Body wsu:Id="{body_id}">{body}</soap:Body></soap:Envelope>"#
         ),
         security = WSSE_SECURITY_PLACEHOLDER,
         action = xml_escape(action),
         to_id = TO_ID,
+        body_id = BODY_ID,
         to = xml_escape(to_url),
         body = body_content,
     )
@@ -56,8 +60,11 @@ mod tests {
         assert!(envelope.contains("<soap:Envelope"));
         assert!(envelope.contains("<wsa:Action>http://wcf.dian.colombia/IWcfDianCustomerServices/SendBillSync</wsa:Action>"));
         assert!(envelope.contains(r#"<wsa:To wsu:Id="id-To">https://vpfe-hab.dian.gov.co/WcfDianCustomerServices.svc</wsa:To>"#));
-        assert!(envelope.contains(&format!("<wsse:Security soap:mustUnderstand=\"true\">{}</wsse:Security>", WSSE_SECURITY_PLACEHOLDER)));
-        assert!(envelope.contains("<soap:Body><wcf:SendBillSync>"));
+        assert!(envelope.contains(r#"<soap:Body wsu:Id="id-Body"><wcf:SendBillSync>"#));
+        assert!(envelope.contains(&format!(
+            "<wsse:Security soap:mustUnderstand=\"true\">{}</wsse:Security>",
+            WSSE_SECURITY_PLACEHOLDER
+        )));
     }
 
     #[test]

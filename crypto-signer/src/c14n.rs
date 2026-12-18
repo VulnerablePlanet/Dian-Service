@@ -139,7 +139,11 @@ impl Canonicalizer {
             None => scope.keys().cloned().collect(),
             Some(inclusive_prefixes) => {
                 let mut used = BTreeSet::new();
-                used.insert(name.split_once(':').map(|(p, _)| p.to_string()).unwrap_or_default());
+                used.insert(
+                    name.split_once(':')
+                        .map(|(p, _)| p.to_string())
+                        .unwrap_or_default(),
+                );
                 for (_, _, qname, _) in &attributes {
                     if let Some((prefix, _)) = qname.split_once(':') {
                         if prefix != "xml" {
@@ -147,11 +151,19 @@ impl Canonicalizer {
                         }
                     }
                 }
-                used.extend(inclusive_prefixes.iter().filter(|p| scope.contains_key(*p)).cloned());
+                used.extend(
+                    inclusive_prefixes
+                        .iter()
+                        .filter(|p| scope.contains_key(*p))
+                        .cloned(),
+                );
                 used
             }
         };
-        if let Some(prefix) = candidates.iter().find(|p| !p.is_empty() && !scope.contains_key(*p)) {
+        if let Some(prefix) = candidates
+            .iter()
+            .find(|p| !p.is_empty() && !scope.contains_key(*p))
+        {
             return Err(err(format!("Undeclared prefix '{}'", prefix)));
         }
 
@@ -162,7 +174,10 @@ impl Canonicalizer {
         let mut rendered = String::new();
         for prefix in &candidates {
             let uri = scope.get(prefix).map(String::as_str).unwrap_or("");
-            let inherited = rendered_by_ancestors.get(prefix).map(String::as_str).unwrap_or("");
+            let inherited = rendered_by_ancestors
+                .get(prefix)
+                .map(String::as_str)
+                .unwrap_or("");
             if uri == inherited {
                 continue;
             }
@@ -213,14 +228,20 @@ pub fn canonicalize_xml(xml_content: &str) -> Result<String, CryptoError> {
 
 /// Canonicaliza con C14N exclusivo sin comentarios. `inclusive_prefixes` es la
 /// `InclusiveNamespaces PrefixList` (vacía en el caso habitual; `""` equivale a `#default`).
-pub fn canonicalize_xml_exclusive(xml_content: &str, inclusive_prefixes: &[&str]) -> Result<String, CryptoError> {
+pub fn canonicalize_xml_exclusive(
+    xml_content: &str,
+    inclusive_prefixes: &[&str],
+) -> Result<String, CryptoError> {
     canonicalize(
         xml_content,
         Some(inclusive_prefixes.iter().map(|p| p.to_string()).collect()),
     )
 }
 
-fn canonicalize(xml_content: &str, exclusive: Option<BTreeSet<String>>) -> Result<String, CryptoError> {
+fn canonicalize(
+    xml_content: &str,
+    exclusive: Option<BTreeSet<String>>,
+) -> Result<String, CryptoError> {
     let mut reader = Reader::from_str(xml_content);
     reader.config_mut().trim_text(false);
     let mut c = Canonicalizer {
@@ -233,7 +254,9 @@ fn canonicalize(xml_content: &str, exclusive: Option<BTreeSet<String>>) -> Resul
     };
 
     loop {
-        let event = reader.read_event().map_err(|e| err(format!("Invalid XML: {}", e)))?;
+        let event = reader
+            .read_event()
+            .map_err(|e| err(format!("Invalid XML: {}", e)))?;
         match event {
             Event::Start(start) => {
                 c.start_element(&start)?;
@@ -249,20 +272,35 @@ fn canonicalize(xml_content: &str, exclusive: Option<BTreeSet<String>>) -> Resul
                 c.end_element(&name);
             }
             Event::Text(text) if c.depth > 0 => {
-                let raw = { let s: &str = text.as_ref(); s };
+                let raw = {
+                    let s: &str = text.as_ref();
+                    s
+                };
                 escape_text(&normalize_eol(raw), &mut c.out);
             }
             Event::CData(data) if c.depth > 0 => {
-                let raw = { let s: &str = data.as_ref(); s };
+                let raw = {
+                    let s: &str = data.as_ref();
+                    s
+                };
                 escape_text(&normalize_eol(raw), &mut c.out);
             }
             Event::GeneralRef(reference) if c.depth > 0 => {
-                let name = { let s: &str = reference.as_ref(); s };
+                let name = {
+                    let s: &str = reference.as_ref();
+                    s
+                };
                 let mut buffer = [0u8; 4];
-                escape_text(resolve_reference(name)?.encode_utf8(&mut buffer), &mut c.out);
+                escape_text(
+                    resolve_reference(name)?.encode_utf8(&mut buffer),
+                    &mut c.out,
+                );
             }
             Event::PI(pi) => {
-                let raw = { let s: &str = pi.as_ref(); s };
+                let raw = {
+                    let s: &str = pi.as_ref();
+                    s
+                };
                 let (target, data) = match raw.find(|ch: char| ch.is_whitespace()) {
                     Some(i) => (&raw[..i], raw[i..].trim_start()),
                     None => (raw, ""),
@@ -352,7 +390,10 @@ mod tests {
 
     fn differential(cases: &[&str], flag: &str, ours: fn(&str) -> Result<String, CryptoError>) {
         if Command::new("xmllint").arg("--version").output().is_err() {
-            assert!(std::env::var_os("CI").is_none(), "xmllint is required in CI");
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "xmllint is required in CI"
+            );
             eprintln!("xmllint not installed: skipping C14N differential test");
             return;
         }
@@ -361,11 +402,19 @@ mod tests {
         for (i, input) in cases.iter().enumerate() {
             let file = dir.join(format!("case{}.xml", i));
             std::fs::write(&file, input).unwrap();
-            let output = Command::new("xmllint").arg(flag).arg(&file).output().unwrap();
+            let output = Command::new("xmllint")
+                .arg(flag)
+                .arg(&file)
+                .output()
+                .unwrap();
             assert!(output.status.success(), "xmllint failed on case {}", i);
             let expected = String::from_utf8(output.stdout).unwrap();
             let actual = ours(input).unwrap();
-            assert_eq!(actual, expected, "{} case {} differs from libxml2:\n{}", flag, i, input);
+            assert_eq!(
+                actual, expected,
+                "{} case {} differs from libxml2:\n{}",
+                flag, i, input
+            );
         }
     }
 
@@ -377,18 +426,24 @@ mod tests {
     #[test]
     fn exclusive_matches_libxml2() {
         let all: Vec<&str> = CORPUS.iter().chain(EXCLUSIVE_CORPUS).copied().collect();
-        differential(&all, "--exc-c14n", |xml| canonicalize_xml_exclusive(xml, &[]));
+        differential(&all, "--exc-c14n", |xml| {
+            canonicalize_xml_exclusive(xml, &[])
+        });
     }
 
     #[test]
     fn exclusive_renders_only_visibly_used_namespaces() {
         assert_eq!(
-            canonicalize_xml_exclusive(r#"<a xmlns="urn:d" xmlns:x="urn:x" xmlns:y="urn:y"><x:b y:c="1"/></a>"#, &[])
-                .unwrap(),
+            canonicalize_xml_exclusive(
+                r#"<a xmlns="urn:d" xmlns:x="urn:x" xmlns:y="urn:y"><x:b y:c="1"/></a>"#,
+                &[]
+            )
+            .unwrap(),
             r#"<a xmlns="urn:d"><x:b xmlns:x="urn:x" xmlns:y="urn:y" y:c="1"></x:b></a>"#
         );
         assert_eq!(
-            canonicalize_xml_exclusive(r#"<x:a xmlns:x="urn:x" xmlns:y="urn:y"/>"#, &["y"]).unwrap(),
+            canonicalize_xml_exclusive(r#"<x:a xmlns:x="urn:x" xmlns:y="urn:y"/>"#, &["y"])
+                .unwrap(),
             r#"<x:a xmlns:x="urn:x" xmlns:y="urn:y"></x:a>"#
         );
     }

@@ -116,7 +116,10 @@ mod tests {
         assert!(!cb.can_execute().await, "only one probe while half-open");
 
         cb.record_failure().await;
-        assert!(matches!(cb.state().await, BreakerState::Open(_)), "failed probe reopens");
+        assert!(
+            matches!(cb.state().await, BreakerState::Open(_)),
+            "failed probe reopens"
+        );
 
         tokio::time::sleep(Duration::from_millis(60)).await;
         assert!(cb.can_execute().await);

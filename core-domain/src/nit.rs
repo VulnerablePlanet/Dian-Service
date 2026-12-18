@@ -16,7 +16,11 @@ pub fn check_digit(nit: &str) -> Option<u32> {
         .map(|(c, weight)| c.to_digit(10).unwrap() * weight)
         .sum();
     let remainder = sum % 11;
-    Some(if remainder >= 2 { 11 - remainder } else { remainder })
+    Some(if remainder >= 2 {
+        11 - remainder
+    } else {
+        remainder
+    })
 }
 
 #[cfg(test)]

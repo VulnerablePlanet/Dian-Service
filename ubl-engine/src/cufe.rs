@@ -1,5 +1,9 @@
 use sha2::{Digest, Sha384};
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "la fórmula normativa DIAN fija estos campos posicionales en la API pública"
+)]
 pub fn calculate_cufe_cude(
     num_fac: &str,
     fec_fac: &str,
@@ -83,92 +87,10 @@ pub fn calculate_cude_event(
     format!("{:x}", result)
 }
 
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn test_sha384_cufe_calculation() {
-        // Test values resembling a real DIAN scenario
-        let cufe = calculate_cufe_cude(
-            "FEV1002",
-            "2026-05-23",
-            "10:42:00-05:00",
-            1000000.00,
-            "01", // IVA
-            190000.00,
-            "04", // INC
-            0.00,
-            "03", // ICA
-            0.00,
-            1190000.00,
-            "900123456",
-            "900999888",
-            "clave_tecnica_dian_test",
-            "2", // Ambiente de Habilitación
-        );
-
-        assert_eq!(cufe.len(), 96); // SHA-384 hex size is 96 chars
-        
-        // Ensure it's lowercase hex
-        assert!(cufe.chars().all(|c| c.is_ascii_hexdigit() && !c.is_uppercase()));
-    }
-
-    #[test]
-    fn test_sha384_cude_event_calculation() {
-        let cude = calculate_cude_event(
-            "EV1234",
-            "2026-05-24",
-            "12:00:00-05:00",
-            "900123456",
-            "900999888",
-            "pin_dummy",
-            "2",
-        );
-        assert_eq!(cude.len(), 96);
-        assert!(cude.chars().all(|c| c.is_ascii_hexdigit() && !c.is_uppercase()));
-    }
-
-    #[test]
-    fn test_sha384_cune_calculation() {
-        let cune = calculate_cune(
-            "NOM123",
-            "2026-05-26",
-            "08:00:00",
-            1500000.00,
-            60000.00,
-            1440000.00,
-            "900123456",
-            "10203040",
-            "102",
-            "pin_test",
-            "2",
-        );
-        assert_eq!(cune.len(), 96);
-        assert!(cune.chars().all(|c| c.is_ascii_hexdigit() && !c.is_uppercase()));
-    }
-
-    #[test]
-    fn test_sha384_cuds_calculation() {
-        let cuds = calculate_cuds(
-            "DS102",
-            "2026-05-26",
-            "09:30:00-05:00",
-            100000.00,
-            "01",
-            19000.00,
-            119000.00,
-            "900999888",
-            "900123456",
-            "pin_test",
-            "2",
-        );
-        assert_eq!(cuds.len(), 96);
-        assert!(cuds.chars().all(|c| c.is_ascii_hexdigit() && !c.is_uppercase()));
-    }
-}
-
+#[expect(
+    clippy::too_many_arguments,
+    reason = "la fórmula normativa DIAN fija estos campos posicionales en la API pública"
+)]
 pub fn calculate_cune(
     num_ne: &str,
     fec_ne: &str,
@@ -209,6 +131,10 @@ pub fn calculate_cune(
     format!("{:x}", result)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "la fórmula normativa DIAN fija estos campos posicionales en la API pública"
+)]
 pub fn calculate_cuds(
     num_ds: &str,
     fec_ds: &str,
@@ -247,4 +173,100 @@ pub fn calculate_cuds(
     let result = hasher.finalize();
 
     format!("{:x}", result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sha384_cufe_calculation() {
+        // Test values resembling a real DIAN scenario
+        let cufe = calculate_cufe_cude(
+            "FEV1002",
+            "2026-05-23",
+            "10:42:00-05:00",
+            1000000.00,
+            "01", // IVA
+            190000.00,
+            "04", // INC
+            0.00,
+            "03", // ICA
+            0.00,
+            1190000.00,
+            "900123456",
+            "900999888",
+            "clave_tecnica_dian_test",
+            "2", // Ambiente de Habilitación
+        );
+
+        assert_eq!(cufe.len(), 96); // SHA-384 hex size is 96 chars
+                                    // Calculado de forma independiente con SHA-384 sobre la cadena documentada.
+        assert_eq!(
+            cufe,
+            "86ef81d65bc523c24305bac694e9bb04b517ac6643c5d781e33d6dae619830e2d6ed8272b2a3d5e19de54f45c4d967c1"
+        );
+    }
+
+    #[test]
+    fn test_sha384_cude_event_calculation() {
+        let cude = calculate_cude_event(
+            "EV1234",
+            "2026-05-24",
+            "12:00:00-05:00",
+            "900123456",
+            "900999888",
+            "pin_dummy",
+            "2",
+        );
+        assert_eq!(cude.len(), 96);
+        assert_eq!(
+            cude,
+            "e89626f7f016078ea965cced2bf87f239ccb5b8b8f7b7a62f2d930b45ef3bc0ba502c868c01192398b5c3f2e0d805d42"
+        );
+    }
+
+    #[test]
+    fn test_sha384_cune_calculation() {
+        let cune = calculate_cune(
+            "NOM123",
+            "2026-05-26",
+            "08:00:00",
+            1500000.00,
+            60000.00,
+            1440000.00,
+            "900123456",
+            "10203040",
+            "102",
+            "pin_test",
+            "2",
+        );
+        assert_eq!(cune.len(), 96);
+        assert_eq!(
+            cune,
+            "d1354f5403fcdc21e76a4d013fdbf3c6eaee1b915516e4c064072a2228cf38e63ed1df9709b8b4f9118986debf0347e2"
+        );
+    }
+
+    #[test]
+    fn test_sha384_cuds_calculation() {
+        let cuds = calculate_cuds(
+            "DS102",
+            "2026-05-26",
+            "09:30:00-05:00",
+            100000.00,
+            "01",
+            19000.00,
+            119000.00,
+            "900999888",
+            "900123456",
+            "pin_test",
+            "2",
+        );
+        assert_eq!(cuds.len(), 96);
+        assert_eq!(
+            cuds,
+            "e8fd69c6ef3276a829a871466526f51bc52d7d020cb282c1266bcbbb9a301867dc105b6795334b52d9c26045b7a9c1af"
+        );
+    }
 }
