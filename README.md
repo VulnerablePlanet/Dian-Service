@@ -136,16 +136,31 @@ El proyecto se divide en dos binarios independientes de operación y un tercero 
     cargo run --bin worker
     ```
 
-### Paso 5 (opcional): abrir la consola de auditoría local
+### Paso 5 (opcional): habilitar la consola de auditoría
 
-Si quiere revisar el estado desde un navegador sin instalar Grafana ni otra plataforma:
+`dian-console` es una consola web **local, opcional y de solo lectura** para supervisar y auditar despliegues que usan `api-server`, `worker` y PostgreSQL. Se distribuye como un binario Rust con la interfaz embebida: no requiere Node, CDN ni un servicio adicional, y no forma parte de los crates que se consumen como librería.
 
 ```bash
 DATABASE_URL=postgres://usuario:contraseña@127.0.0.1:5432/dian \
   cargo run --bin dian-console -- --open
 ```
 
-El comando imprime una URL local y un **token efímero** que debe pegarse en la pantalla de acceso. La consola solo lee PostgreSQL y nunca aplica migraciones ni modifica datos. Para usar un rol de base de datos de solo lectura, ejecutarla fuera de `127.0.0.1` o conocer sus límites, consulte [docs/CONSOLE.md](docs/CONSOLE.md).
+El comando escucha por defecto en `127.0.0.1:8090`, intenta abrir el navegador e imprime un **token efímero** que se pega en la pantalla de acceso. En Windows PowerShell:
+
+```powershell
+$env:DATABASE_URL = "postgres://usuario:contraseña@127.0.0.1:5432/dian"
+cargo run --bin dian-console -- --open
+```
+
+**Qué permite hacer**
+
+- **Resumen:** consultar documentos por estado, cola de trabajos, entregas de webhooks, certificados próximos a vencer y actividad de las últimas 24 horas.
+- **Documentos:** buscar y filtrar comprobantes, revisar su línea de tiempo DIAN, trabajos y entregas, y descargar los XML original o firmado.
+- **Incidencias:** localizar trabajos muertos o con lease vencido, webhooks agotados y documentos rechazados, fallidos, en contingencia o no verificados.
+- **Empresas:** revisar tenants, API keys activas, certificado activo con su vencimiento y referencia, y consumo de rangos de numeración.
+- **Webhooks y auditoría:** consultar suscripciones y últimas entregas, y revisar la bitácora administrativa.
+
+La consola **solo ejecuta consultas**; no aplica migraciones ni modifica datos. Los secretos del payload y de los webhooks se redactan antes de enviarse al navegador. El acceso remoto exige `DIAN_CONSOLE_TOKEN` y debe ir detrás de TLS; para producción se recomienda un rol PostgreSQL de solo lectura. Los límites, la guía de seguridad y la referencia de API están en [docs/CONSOLE.md](docs/CONSOLE.md).
 
 ---
 
